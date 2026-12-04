@@ -441,10 +441,19 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#url-input').fill('BV1xx411c7mD');
     await page.locator('#url-input').press('Enter');
     await page.waitForFunction(() => /下载体验测试/.test(document.querySelector('#v-title').textContent), null, { timeout: 10000 });
+    // 普通视频详情卡必须给出预估大小（随清晰度 / 类型变化）
+    const dlSizeText = (await page.locator('#dl-size').textContent()).trim();
+    assert.match(dlSizeText, /预估视频大小：约/, '普通视频详情卡应显示预估大小');
+    assert.equal(await page.locator('#dl-size').isVisible(), true, '预估大小应可见');
     await page.locator('#btn-all').click();
     await page.locator('#batch-panel').waitFor({ state: 'visible', timeout: 10000 });
     const videoBatchNames = await page.locator('.batch-item-name').allTextContents();
     assert.deepEqual(videoBatchNames, ['下载体验测试', '第二分 P'], '视频批量列表只显示原视频 / 分P名称');
+    // 批量下载页：勾选总量 + 每行单集预估
+    assert.match((await page.locator('#batch-size').textContent()).trim(), /已选 2 项 · 预估视频总大小：约/, '批量页应显示勾选总量预估');
+    const rowSizes = await page.locator('.batch-item-size').allTextContents();
+    assert.equal(rowSizes.length, 2, '每个批量条目都应显示单集预估大小');
+    assert.ok(rowSizes.every(t => /^约 /.test(t.trim())), '单集预估值格式应为「约 X」');
     const videoBatchBefore = fs.readdirSync(downloads).filter(n => n.endsWith('.mp4')).length;
     await page.locator('#batch-start').click();
     await page.waitForFunction(() => /批量下载已全部结束/.test(document.body.innerText), null, { timeout: 60000 });
@@ -458,7 +467,19 @@ const { execFileSync } = require('node:child_process');
     // 热门推荐独立频道：桌面端首次进入自动加载，页面没有搜索栏，刷新按钮重新请求
     await page.locator('.content-tab[data-content="hot"]').click();
     await page.locator('#hot-page').waitFor({ state: 'visible', timeout: 10000 });
-    await page.waitForFunction(() => document.querySelectorAll('#hot-grid .hot-card').length === 16, null, { timeout: 15000 });
+    // 卡片数量必须能被当前列数整除（末行填满，不留孤儿卡空位）
+    const hotFilled = () => page.evaluate(() => {
+      const g = document.getElementById('hot-grid');
+      const n = g.querySelectorAll('.hot-card').length;
+      const cols = getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+      return { n, cols, ok: n >= 15 && n % cols === 0 };
+    });
+    await page.waitForFunction(() => {
+      const g = document.getElementById('hot-grid');
+      const n = g.querySelectorAll('.hot-card').length;
+      const cols = getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+      return n >= 15 && n % cols === 0;
+    }, null, { timeout: 15000 });
     assert.equal(await page.locator('#url-input').isVisible(), false, '热门页不应显示搜索栏');
     assert.match(await page.locator('#hot-title').textContent(), /今天大家在看什么/);
     assert.ok((await page.locator('#hot-updated').textContent()).trim().length > 0, '热门页应显示更新时间');
@@ -481,10 +502,19 @@ const { execFileSync } = require('node:child_process');
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
     await page.waitForTimeout(260);
     assert.equal(await hotColumns(), 4, '宽屏窗口热门网格应为四列');
+    await page.waitForTimeout(400);
+    let filled = await hotFilled();
+    assert.ok(filled.ok, `四列时卡片数应能被 4 整除，实际 ${filled.n} 张 / ${filled.cols} 列`);
     await setHotWidth(900);
     assert.equal(await hotColumns(), 3, '900px 内容区热门网格应为三列');
+    await page.waitForTimeout(360);
+    filled = await hotFilled();
+    assert.ok(filled.ok, `三列时卡片数应能被 3 整除，实际 ${filled.n} 张 / ${filled.cols} 列`);
     await setHotWidth(700);
     assert.equal(await hotColumns(), 2, '700px 内容区热门网格应为两列');
+    await page.waitForTimeout(360);
+    filled = await hotFilled();
+    assert.ok(filled.ok, `两列时卡片数应能被 2 整除，实际 ${filled.n} 张 / ${filled.cols} 列`);
     await page.evaluate(() => {
       const el = document.getElementById('hot-page');
       el.style.width = '';
@@ -497,25 +527,25 @@ const { execFileSync } = require('node:child_process');
     assert.ok(upstreamUrls.filter(u => u.includes('/x/web-interface/popular')).length > hotRequestsBefore, '刷新应重新请求热门接口');
     assert.equal(await page.locator('#hot-refresh').isDisabled(), false, '刷新结束后按钮应恢复可用');
 
-    // 点击热门卡片应直接打开内嵌播放 / 下载栏，并在离开频道 / 关闭时彻底停住视频元素。
+    // 点击热门卡片应进入独立的视频播放页（左上角返回键回到推荐页），而不是在推荐页里塞一块播放栏。
     await hotCard.click();
-    await page.locator('#hot-watch').waitFor({ state: 'visible', timeout: 10000 });
-    assert.ok((await page.locator('#hot-watch-title').textContent()).includes('热门视频 1'), '热门播放栏应显示所选视频标题');
-    assert.equal(await page.locator('#hot-download').isVisible(), true, '热门播放栏应提供下载本视频按钮');
-    assert.ok(await page.locator('#hot-qn option').count() > 0, '热门播放栏应同步清晰度选项');
+    await page.locator('#watch-page').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('#hot-page').isHidden(), true, '打开播放页后推荐页应让位');
+    assert.equal(await page.locator('#watch-kind').innerText(), '热门推荐', '播放页应标明来源频道');
+    assert.ok((await page.locator('#hot-watch-title').textContent()).includes('热门视频 1'), '播放页应显示所选视频标题');
+    assert.equal(await page.locator('#hot-download').isVisible(), true, '播放页应提供下载本视频按钮');
+    assert.ok(await page.locator('#hot-qn option').count() > 0, '播放页应同步清晰度选项');
     await page.waitForFunction(() => document.querySelector('#hot-dl-size').textContent.includes('预估'), null, { timeout: 10000 });
-    await page.locator('.content-tab[data-content="video"]').click();
-    await page.locator('#hot-page').waitFor({ state: 'hidden', timeout: 10000 });
+    await page.locator('#watch-back').click();
+    await page.locator('#hot-page').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('#watch-page').isHidden(), true, '返回键应关闭播放页');
     const stopped = await page.evaluate(() => {
       const v = document.getElementById('hot-video');
       return { paused: v.paused, src: v.getAttribute('src'), loadingHidden: document.getElementById('hot-watch-loading').hidden };
     });
-    assert.equal(stopped.paused, true, '离开热门频道后内嵌视频必须暂停');
-    assert.equal(stopped.src, null, '离开热门频道后应清空内嵌视频地址，避免后台残留音频');
-    assert.equal(stopped.loadingHidden, true, '离开热门频道后应清空加载提示');
-    await page.locator('.content-tab[data-content="hot"]').click();
-    await page.locator('#hot-watch-close').click();
-    assert.equal(await page.locator('#hot-watch').isHidden(), true, '关闭按钮应收起热门播放栏');
+    assert.equal(stopped.paused, true, '退出播放页后视频必须暂停');
+    assert.equal(stopped.src, null, '退出播放页后应清空视频地址，避免后台残留音频');
+    assert.equal(stopped.loadingHidden, true, '退出播放页后应清空加载提示');
 
     // UP 主是顶层独立频道：与番剧 / 电影平级，不在番剧搜索页内切换
     await page.locator('.content-tab[data-content="up"]').click();
@@ -575,9 +605,16 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#up-result-grid .up-result-card').first().click();
     await page.waitForFunction(() => document.querySelectorAll('#up-result-grid .pgc-result-card').length === 50, null, { timeout: 10000 });
     await page.locator('#up-result-grid .pgc-result-card').first().click();
-    await page.locator('#result').waitFor({ state: 'visible', timeout: 10000 });
-    assert.equal(await page.locator('#url-input').inputValue(), 'BV1up0000012', '点击投稿应切到视频频道并填入 BV 号');
-    assert.match(await page.locator('#v-title').innerText(), /下载体验测试/, '投稿视频应进入普通视频解析流程');
+    // 点击 UP 投稿同样进入独立播放页，返回键回到投稿列表，不切到「视频」频道
+    await page.locator('#watch-page').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await page.locator('#watch-kind').innerText(), 'UP 主投稿', 'UP 投稿播放页应标明来源');
+    assert.equal(await page.locator('#up-search-page').isHidden(), true, '打开播放页后 UP 列表应让位');
+    assert.match(await page.locator('#hot-watch-title').textContent(), /UP 投稿视频 1/, '播放页应显示投稿标题');
+    await page.locator('#watch-back').click();
+    await page.locator('#up-search-page').waitFor({ state: 'visible', timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('#up-result-grid .pgc-result-card').length === 50, null, { timeout: 10000 });
+    assert.equal(await page.locator('#watch-page').isHidden(), true, '从 UP 播放页返回后应关闭播放页');
+    assert.equal(await page.locator('.content-tab[data-content="up"]').getAttribute('aria-selected'), 'true', '返回后仍停留在 UP 主频道');
 
     await page.locator('.content-tab[data-content="up"]').click();
     await page.locator('#up-search-input').fill('946974');

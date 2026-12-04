@@ -94,6 +94,12 @@
   var hotDlSize = $('hot-dl-size');
   var hotDownloadBtn = $('hot-download');
   var hotOpenDetail = $('hot-open-detail');
+  var watchPage = $('watch-page');
+  var watchBack = $('watch-back');
+  var watchHome = $('watch-home');
+  var watchTopbarTitle = $('watch-title');
+  var watchKindLabel = $('watch-kind');
+  var watchState = { from: null };
   var hotWatchState = { item: null, current: null, loading: false, requestId: 0 };
   var hotRefresh = $('hot-refresh');
   var hotRefreshText = $('hot-refresh-text');
@@ -197,6 +203,7 @@
   var batchDownloadAll = $('batch-download-all');
   var batchBack = $('batch-back');
   var batchSub = $('batch-sub');
+  var batchSizeEl = $('batch-size');
   var batchTypeSeg = $('batch-type-seg');
   var batchQn = $('batch-qn');
   var batchEnc = $('batch-enc');
@@ -335,7 +342,56 @@
       return p.then(function (r) { if (timer) clearTimeout(timer); return r; },
         function (e) { if (timer) clearTimeout(timer); throw e; });
     };
+    /* ---------- 卡片标题被截断时，悬停显示完整标题 ---------- */
+  (function () {
+    var tip = $('title-tip');
+    if (!tip) return;
+    var currentCard = null;
+    function isClamped(el) {
+      if (!el) return false;
+      return el.scrollHeight - el.clientHeight > 2 || el.scrollWidth - el.clientWidth > 2;
+    }
+    function place(x, y) {
+      var w = tip.offsetWidth, h = tip.offsetHeight, pad = 16;
+      var left = x + pad, top = y + pad;
+      if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - pad);
+      if (top + h > window.innerHeight - 8) top = Math.max(8, y - h - pad);
+      tip.style.left = Math.round(left) + 'px';
+      tip.style.top = Math.round(top) + 'px';
+    }
+    function hide() {
+      if (!tip.hidden) tip.hidden = true;
+      currentCard = null;
+    }
+    function show(card, el, ev) {
+      var text = (el.textContent || '').trim();
+      if (!text) return hide();
+      tip.textContent = text;
+      tip.hidden = false;
+      place(ev.clientX, ev.clientY);
+    }
+    document.addEventListener('mouseover', function (ev) {
+      var card = (ev.target && ev.target.closest) ? ev.target.closest('.hot-card, .pgc-result-card') : null;
+      if (!card) return hide();
+      if (card === currentCard) return;
+      var el = card.querySelector('.hot-title, .pgc-result-name');
+      if (!el || !isClamped(el)) return hide();
+      currentCard = card;
+      show(card, el, ev);
+    });
+    document.addEventListener('mousemove', function (ev) {
+      if (tip.hidden || !currentCard) return;
+      place(ev.clientX, ev.clientY);
+    });
+    document.addEventListener('mouseout', function (ev) {
+      if (!currentCard) return;
+      if (ev.relatedTarget && currentCard.contains(ev.relatedTarget)) return;
+      hide();
+    });
+    document.addEventListener('mousedown', hide, true);
+    window.addEventListener('scroll', hide, true);
   })();
+})();
 
   var IS_ANDROID = !!(window.biliAPI && typeof window.biliAPI.isAndroid === 'function' && window.biliAPI.isAndroid());
   var androidCbSeq = 0;
@@ -1573,6 +1629,29 @@
     $('v-danmaku').textContent = deg ? '—' : fmtCount(stat.danmaku);
     $('v-likes').textContent = deg ? '—' : fmtCount(stat.like);
     if ($('v-reply')) $('v-reply').textContent = deg ? '—' : fmtCount(stat.reply);
+    updateDlSize();
+  }
+
+  /* 普通视频详情卡的预估大小（随类型 / 清晰度 / 音频格式实时变化） */
+  var dlSizeEl = null;
+  function dlCardDuration() {
+    if (!current) return 0;
+    var pages = current.pages || [];
+    var p = pages[current.pageIndex || 0];
+    var d = Number((p && p.duration) || current.duration) || 0;
+    return d;
+  }
+  function updateDlSize() {
+    if (!dlSizeEl) dlSizeEl = $('dl-size');
+    if (!dlSizeEl) return;
+    if (!current || current.kind !== 'video') { dlSizeEl.hidden = true; dlSizeEl.textContent = ''; return; }
+    var type = estTypeOf(typeSeg);
+    var qn = Number(qnSelect && qnSelect.value) || 80;
+    var ak = estAudioKbps(afSelect, aqSelect);
+    var size = estimateSizeText(dlCardDuration(), qn, type, ak);
+    if (!size) { dlSizeEl.hidden = true; dlSizeEl.textContent = ''; return; }
+    dlSizeEl.hidden = false;
+    dlSizeEl.textContent = '预估' + (type === 'audio' ? '音频' : '视频') + '大小：' + size;
   }
 
   function renderCurrent() {
@@ -3351,14 +3430,36 @@
   }
   // 按清晰度标称码率 + 音轨码率估算体积（仅用于下载前提示，实际以文件为准）
   var EST_VIDEO_KBPS = { 125: 6500, 120: 6000, 116: 4800, 112: 4200, 80: 3000, 74: 2200, 64: 1800, 32: 950, 16: 520 };
-  function estimateSizeText(durationSec, qn, type, audioKbps) {
+  function estimateSizeBytes(durationSec, qn, type, audioKbps) {
     var sec = Number(durationSec) || 0;
-    if (sec <= 0) return '';
+    if (sec <= 0) return 0;
     var vk = EST_VIDEO_KBPS[Number(qn)] || 3000;
     var ak = Number(audioKbps) || 192;
     var kbps = type === 'audio' ? ak : vk + ak;
-    var bytes = Math.round(sec * kbps * 1000 / 8);
+    return Math.round(sec * kbps * 1000 / 8);
+  }
+  function estimateSizeText(durationSec, qn, type, audioKbps) {
+    var sec = Number(durationSec) || 0;
+    if (sec <= 0) return '';
+    var bytes = estimateSizeBytes(sec, qn, type, audioKbps);
+    var vk = EST_VIDEO_KBPS[Number(qn)] || 3000;
+    var ak = Number(audioKbps) || 192;
+    var kbps = type === 'audio' ? ak : vk + ak;
     return '约 ' + fmtSize(bytes) + '（' + fmtDur(sec) + ' · ' + kbps + ' kbps）';
+  }
+  // 列表里用的短格式：约 861 MB
+  function estimateSizeShort(durationSec, qn, type, audioKbps) {
+    var bytes = estimateSizeBytes(durationSec, qn, type, audioKbps);
+    return bytes ? '约 ' + fmtSize(bytes) : '';
+  }
+  // 普通视频详情卡 / 批量页共用的「按当前选项估算」读取器
+  function estTypeOf(seg) {
+    var btn = seg && seg.querySelector('.seg-btn.active');
+    return btn ? (btn.dataset.type || 'video') : 'video';
+  }
+  function estAudioKbps(af, aq) {
+    if (af && af.value === 'mp3') return Number(aq && aq.value) || 192;
+    return 192;
   }
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -4901,6 +5002,7 @@
     setStatus('', '');
     resultEl.hidden = true;
     current = null;
+    updateDlSize();
     inputEl.focus();
   });
 
@@ -4918,10 +5020,14 @@
     optAq.hidden = !(type === 'audio' && afSelect.value === 'mp3');
     ['opt-format', 'opt-clip', 'opt-extra'].forEach(function (id) { var element = $(id); if (element) element.hidden = type !== 'video' || IS_ANDROID; });
     updatePgcSize();
+    updateDlSize();
   });
   afSelect.addEventListener('change', function () {
     optAq.hidden = afSelect.value !== 'mp3';
+    updateDlSize();
   });
+  if (qnSelect) qnSelect.addEventListener('change', updateDlSize);
+  if (aqSelect) aqSelect.addEventListener('change', updateDlSize);
   if (IS_ANDROID && optEnc) optEnc.hidden = true;
 
   var QNS = [[120, '4K 超清'], [112, '1080P 高码率'], [80, '1080P 高清'], [64, '720P 高清'], [32, '480P 清晰'], [16, '360P 流畅']];
@@ -5387,6 +5493,7 @@
     if (!list.length) { showToast('无可批量下载的 P / 集', 'warn'); return; }
     batchData = { list: list, isSeason: isSeason, baseTitle: current.title || '', selected: list.map(function () { return true; }) };
     var sub = (isSeason ? '番剧 ' : '分P / 收藏夹 ') + list.length + ' 个任务，将按并发上限同时下载（当前最多 ' + maxConcurrent + ' 项），其余自动排队。点击条目可勾选 / 取消，默认全选。批量下载不支持片段裁剪与附带弹幕/字幕。';
+    batchData.subBase = sub;
     if (batchSub) batchSub.textContent = sub;
     // 同步当前全局清晰度/线程等选项到批量面板
     if (batchQn) {
@@ -5403,6 +5510,7 @@
       var wanted = IS_ANDROID && !androidMuxSupported() ? '64' : qnSelect.value;
       batchQn.value = wanted;
       if (!batchQn.value && batchQn.options.length) batchQn.selectedIndex = 0;
+      updateBatchSizeText();
     }
     if (batchEnc && encSelect) batchEnc.value = encSelect.value || 'auto';
     if (batchAf && afSelect) batchAf.value = afSelect.value || 'm4a';
@@ -5444,6 +5552,31 @@
     return batchData.list.reduce(function (n, _, i) {
       return n + (batchData.selected && batchData.selected[i] ? 1 : 0);
     }, 0);
+  }
+  function updateBatchSizeText() {
+    if (!batchData) { if (batchSizeEl) { batchSizeEl.hidden = true; batchSizeEl.textContent = ''; } return; }
+    if (batchSub && batchData.subBase) batchSub.textContent = batchData.subBase;
+    var type = estTypeOf(batchTypeSeg);
+    var qn = Number(batchQn && batchQn.value) || Number(qnSelect && qnSelect.value) || 80;
+    var ak = estAudioKbps(batchAf, batchAq);
+    var count = 0, totalSec = 0, totalBytes = 0;
+    (batchData.list || []).forEach(function (p2, i) {
+      if (!(batchData.selected && batchData.selected[i])) return;
+      var sec = Number((p2 && p2.duration) || 0);
+      count += 1;
+      totalSec += sec;
+      totalBytes += estimateSizeBytes(sec, qn, type, ak);
+    });
+    if (!batchSizeEl) return;
+    if (!count || !totalBytes) { batchSizeEl.hidden = true; batchSizeEl.textContent = ''; return; }
+    batchSizeEl.hidden = false;
+    batchSizeEl.textContent = '已选 ' + count + ' 项 · 预估' + (type === 'audio' ? '音频' : '视频') + '总大小：约 ' + fmtSize(totalBytes) + '（合计时长 ' + fmtDur(totalSec) + '）';
+  }
+  function batchRowSizeText(p) {
+    var type = estTypeOf(batchTypeSeg);
+    var qn = Number(batchQn && batchQn.value) || Number(qnSelect && qnSelect.value) || 80;
+    var ak = estAudioKbps(batchAf, batchAq);
+    return estimateSizeShort(Number((p && p.duration) || 0), qn, type, ak);
   }
   function updateBatchStartLabel() {
     if (batchStart) {
@@ -5488,6 +5621,9 @@
       name.className = 'batch-item-name';
       name.textContent = label;
       name.title = label;
+      var sz = document.createElement('span');
+      sz.className = 'batch-item-size';
+      sz.textContent = batchRowSizeText(p);
       var st = document.createElement('div');
       var key = isSelected ? ((states[i] && states[i].status) || 'queued') : 'skipped';
       st.className = 'batch-item-state ' + key;
@@ -5497,6 +5633,7 @@
       var noteText = (states[i] && states[i].note && key === 'error') ? states[i].note : '';
       row.appendChild(cb);
       row.appendChild(name);
+      row.appendChild(sz);
       row.appendChild(st);
       if (noteText) {
         var nt = document.createElement('div');
@@ -5516,6 +5653,7 @@
       batchList.appendChild(row);
     }
     updateBatchStartLabel();
+    updateBatchSizeText();
   }
   // 批量开始：为每集生成独立 source 快照，全部并发入队，由全局调度器控制并发上限
   function startBatch() {
@@ -5721,6 +5859,7 @@
 
   /* ---------- v1.4：返回主菜单（保留本次下载历史） ---------- */
   function goHome() {
+    if (watchPage && !watchPage.hidden) closeWatch();
     if (pgcPage) pgcPage.hidden = true;
     document.body.classList.remove('pgc-open');
     pgcReturnAfterBatch = false;
@@ -5749,6 +5888,11 @@
       if (pgcSearchPage) pgcSearchPage.hidden = true;
       if (videoWorkspace) videoWorkspace.hidden = true;
       if (!popularState.loaded && !popularState.loading) loadPopular({ force: true });
+    } else if (contentMode === 'up') {
+      if (upSearchPage) upSearchPage.hidden = false;
+      if (pgcSearchPage) pgcSearchPage.hidden = true;
+      if (hotPage) hotPage.hidden = true;
+      if (videoWorkspace) videoWorkspace.hidden = true;
     } else if (contentMode !== 'video') {
       if (pgcSearchPage) pgcSearchPage.hidden = false;
       if (hotPage) hotPage.hidden = true;
@@ -5821,13 +5965,19 @@
       if (fm) fm.hidden = type !== 'video' || IS_ANDROID;
       if (au) au.hidden = type !== 'audio';
       if (aq) aq.hidden = !(type === 'audio' && batchAf.value === 'mp3');
+      updateBatchSizeText();
+      if (batchData) renderBatchList(batchStates || []);
     });
     if (batchAf) {
       batchAf.addEventListener('change', function () {
         var aq = $('batch-opt-aq');
         if (aq) aq.hidden = batchAf.value !== 'mp3';
+        updateBatchSizeText();
+        if (batchData) renderBatchList(batchStates || []);
       });
     }
+    if (batchQn) batchQn.addEventListener('change', function () { updateBatchSizeText(); if (batchData) renderBatchList(batchStates || []); });
+    if (batchAq) batchAq.addEventListener('change', function () { updateBatchSizeText(); if (batchData) renderBatchList(batchStates || []); });
   }
 
   /* ---------- v1.2：导出信息（功能5 · 功能18） ---------- */
@@ -6013,7 +6163,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.8.17';
+  var APP_VERSION = '1.8.18';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6480,15 +6630,38 @@
       reason: cleanSearchTitle(reason)
     };
   }
+  // 列数直接读 CSS auto-fill 实测结果（随容器宽度即时变化），
+  // 再由它决定渲染条数，保证末行不会只剩一张卡片留空。
+  function hotGridColumns() {
+    if (!hotGrid) return 4;
+    var gtc = '';
+    try { gtc = getComputedStyle(hotGrid).gridTemplateColumns || ''; } catch (e) { }
+    if (!gtc || gtc === 'none') return 4;
+    var cols = gtc.split(' ').filter(Boolean).length;
+    if (!cols) return 4;
+    return Math.max(1, Math.min(6, cols));
+  }
+  // 卡片数取列数的整倍数：默认凑够 16 张，能被列数整除才渲染
+  function hotCardCount(cols, pool) {
+    if (pool <= 0) return 0;
+    var target = cols * Math.ceil(16 / cols);
+    var base = Math.min(pool, target);
+    var count = Math.floor(base / cols) * cols;
+    if (count < cols) count = Math.min(pool, cols);
+    return count;
+  }
+  var hotRenderedCount = 0;
   function renderHotCards(items) {
-    if (!hotGrid) return;
+    if (!hotGrid) return 0;
+    var cols = hotGridColumns();
+    var count = hotCardCount(cols, (items || []).length);
     hotGrid.innerHTML = '';
-    items.forEach(function (item) {
+    (items || []).slice(0, count).forEach(function (item) {
       if (!item.bvid) return;
       var card = document.createElement('button');
       card.type = 'button';
       card.className = 'hot-card';
-      card.setAttribute('aria-label', '在热门页播放《' + item.title + '》');
+      card.setAttribute('aria-label', '打开《' + item.title + '》播放页');
       var rankCls = item.rank <= 3 ? 'hot-rank top' : 'hot-rank';
       card.innerHTML =
         '<div class="hot-cover">' +
@@ -6509,9 +6682,38 @@
         '</div>';
       var img = card.querySelector('img');
       if (img) img.addEventListener('error', function () { img.style.display = 'none'; });
-      card.addEventListener('click', function () { selectHotVideo(item); });
+      card.addEventListener('click', function () { openWatch(item, 'hot'); });
       hotGrid.appendChild(card);
     });
+    hotRenderedCount = hotGrid.children.length;
+    return hotRenderedCount;
+  }
+  // 换列数重渲染后卡片数会变，标题栏的条数必须跟着刷新，避免出现「共 N 条」与网格数量不符
+  function updateHotCountLabel() {
+    if (!hotUpdated) return;
+    var d = new Date(popularState.updatedAt || Date.now());
+    var hh = d.getHours() < 10 ? '0' + d.getHours() : String(d.getHours());
+    var mm = d.getMinutes() < 10 ? '0' + d.getMinutes() : String(d.getMinutes());
+    var total = hotRenderedCount || popularState.items.length;
+    hotUpdated.textContent = hh + ':' + mm + ' 更新 · 共 ' + total + ' 条';
+  }
+  // 内容区宽度变化（窗口缩放 / 分栏）后重算列数，条数不再整除就重渲染
+  var hotResizeTimer = null;
+  function reflowHotGrid() {
+    if (hotResizeTimer) clearTimeout(hotResizeTimer);
+    hotResizeTimer = setTimeout(function () {
+      hotResizeTimer = null;
+      if (!hotGrid || !popularState.items.length) return;
+      var cols = hotGridColumns();
+      if (hotRenderedCount !== hotCardCount(cols, popularState.items.length)) {
+        renderHotCards(popularState.items);
+        updateHotCountLabel();
+      }
+    }, 30);
+  }
+  window.addEventListener('resize', reflowHotGrid);
+  if (hotGrid && typeof ResizeObserver === 'function') {
+    new ResizeObserver(reflowHotGrid).observe(hotGrid);
   }
   /* ---------- 热门推荐：点击卡片直接播放，播放栏下方直接下载 ---------- */
   function videoCurrentFromData(data) {
@@ -6565,6 +6767,48 @@
     if (!text) { hotWatchLoading.hidden = true; return; }
     hotWatchLoading.hidden = false;
     hotWatchLoading.textContent = text;
+  }
+  /* ---------- 视频播放页：热门推荐 / UP 主投稿共用 ---------- */
+  function openWatch(item, from) {
+    if (!item || !item.bvid) return;
+    watchState.from = from === 'up' ? 'up' : 'hot';
+    watchState.scrollY = window.scrollY || 0;
+    if (watchKindLabel) watchKindLabel.textContent = watchState.from === 'up' ? 'UP 主投稿' : '热门推荐';
+    if (watchTopbarTitle) watchTopbarTitle.textContent = item.title || '视频播放';
+    if (mainContainer) mainContainer.hidden = true;
+    if (hotPage) hotPage.hidden = true;
+    if (upSearchPage) upSearchPage.hidden = true;
+    if (pgcSearchPage) pgcSearchPage.hidden = true;
+    if (pgcPage) pgcPage.hidden = true;
+    if (videoWorkspace) videoWorkspace.hidden = true;
+    if (listPanel) listPanel.hidden = true;
+    if (watchPage) { watchPage.hidden = false; watchPage.scrollTop = 0; }
+    document.body.setAttribute('data-watch', watchState.from);
+    selectHotVideo(item);
+  }
+  function closeWatch() {
+    // 离开播放页必须彻底停住播放器并清空地址，否则音频会在后台继续输出
+    stopHotPlayback();
+    if (hotWatch) hotWatch.hidden = true;
+    if (watchPage) watchPage.hidden = true;
+    document.body.removeAttribute('data-watch');
+    var from = watchState.from;
+    var backY = watchState.scrollY || 0;
+    watchState.from = null;
+    watchState.scrollY = 0;
+    if (mainContainer) mainContainer.hidden = false;
+    if (from === 'up') {
+      if (hotPage) hotPage.hidden = true;
+      if (videoWorkspace) videoWorkspace.hidden = true;
+      if (pgcSearchPage) pgcSearchPage.hidden = true;
+      if (upSearchPage) upSearchPage.hidden = false;
+    } else {
+      if (upSearchPage) upSearchPage.hidden = true;
+      if (pgcSearchPage) pgcSearchPage.hidden = true;
+      if (videoWorkspace) videoWorkspace.hidden = true;
+      if (hotPage) hotPage.hidden = false;
+    }
+    try { window.scrollTo(0, backY); } catch (e) { }
   }
   function selectHotVideo(item) {
     if (!item || !item.bvid || !hotWatch || !hotVideo) return;
@@ -6676,6 +6920,11 @@
     });
     showToast('⏳ 已加入下载队列：' + cur.title, 'ok');
   }
+  if (watchBack) watchBack.addEventListener('click', function () { closeWatch(); });
+  if (watchHome) watchHome.addEventListener('click', function () { closeWatch(); goHome(); });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && watchPage && !watchPage.hidden) { ev.preventDefault(); closeWatch(); }
+  });
   if (hotWatchClose) hotWatchClose.addEventListener('click', function () {
     stopHotPlayback();
     if (hotWatch) hotWatch.hidden = true;
@@ -6706,6 +6955,7 @@
   }
   function openHotVideo(item) {
     if (!item || !item.bvid) return;
+    if (watchPage && !watchPage.hidden) closeWatch();
     stopHotPlayback();
     if (contentMode !== 'video') applyContentMode('video', { focus: true });
     if (inputEl) inputEl.value = item.bvid.indexOf('av') === 0 ? item.bvid : ('https://www.bilibili.com/video/' + item.bvid);
@@ -6738,7 +6988,7 @@
     setHotStatus('loading', '正在获取热门推荐…');
     if (!popularState.loaded && hotEmpty) hotEmpty.hidden = true;
     return fetchHotList(nextPage).then(function (result) {
-      var items = result.list.slice(0, 16).map(normalizeHotItem);
+      var items = result.list.slice(0, 20).map(normalizeHotItem);
       popularState.items = items;
       popularState.page = nextPage;
       popularState.loaded = true;
@@ -6746,12 +6996,7 @@
       popularState.error = '';
       renderHotCards(items);
       if (hotEmpty) hotEmpty.hidden = items.length > 0;
-      if (hotUpdated) {
-        var d = new Date(popularState.updatedAt);
-        var hh = d.getHours() < 10 ? '0' + d.getHours() : String(d.getHours());
-        var mm = d.getMinutes() < 10 ? '0' + d.getMinutes() : String(d.getMinutes());
-        hotUpdated.textContent = hh + ':' + mm + ' 更新 · 共 ' + items.length + ' 条';
-      }
+      updateHotCountLabel();
       setHotStatus('ok', result.source === 'ranking' ? '已更新 · 来自站内排行榜' : ('已更新 · 热门榜第 ' + nextPage + ' 页'));
       if (opts.manual) showToast('✅ 热门推荐已刷新', 'ok');
     }).catch(function (error) {
@@ -6921,7 +7166,7 @@
         '<div class="pgc-result-body"><h4 class="pgc-result-name">' + escHtml(item.title) + '</h4>' +
         '<div class="pgc-result-meta">' + escHtml(meta) + '</div>' +
         (item.desc ? '<p class="pgc-result-desc">' + escHtml(item.desc) + '</p>' : '') +
-        '<span class="pgc-result-open">打开下载页 →</span></div>';
+        '<span class="pgc-result-open">播放并下载 →</span></div>';
       var img = card.querySelector('img');
       var fb = card.querySelector('.poster-fallback');
       if (img && fb) img.addEventListener('error', function () { img.style.display = 'none'; fb.hidden = false; });
@@ -6931,9 +7176,14 @@
   }
   function openUpVideo(v) {
     if (!v || !v.bvid) return;
-    if (contentMode !== 'video') applyContentMode('video', { focus: true });
-    if (inputEl) inputEl.value = v.bvid;
-    if (typeof startParse === 'function') startParse(v.bvid);
+    openWatch({
+      bvid: v.bvid,
+      aid: v.aid,
+      title: v.title,
+      owner: v.up || '',
+      duration: v.duration || 0,
+      pic: v.cover || ''
+    }, 'up');
   }
   function restoreUpSearch() {
     if (!upSearchState.user || !upSearchState.users.length) return;
@@ -7119,6 +7369,7 @@
 
   function applyContentMode(mode, opts) {
     if (mode !== 'hot' && mode !== 'bangumi' && mode !== 'movie' && mode !== 'video' && mode !== 'up') mode = 'video';
+    if (watchPage && !watchPage.hidden) closeWatch();
     // 离开热门页时必须停止内嵌播放器，并作废仍在路上的播放请求，
     // 否则切到视频 / 番剧 / UP 主频道后音频可能在后台残留，或延迟请求把播放器重新拉起来
     if (mode !== 'hot') stopHotPlayback();
