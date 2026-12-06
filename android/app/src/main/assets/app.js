@@ -2331,7 +2331,7 @@
       var o = document.createElement('option');
       o.value = q[0];
       var miss = aq && aq.indexOf(q[0]) < 0;
-      o.textContent = miss ? q[1] + '（原视频无该分辨率）' : q[1];
+      o.textContent = qnTextOf(q[0], q[1]) + (miss ? qnMissSuffix() : '');
       o.disabled = !!miss;
       if (q[0] === 64 && !miss) o.selected = true;
       qnSelect.appendChild(o);
@@ -3215,11 +3215,26 @@
     return Promise.resolve().then(fn);
   }
 
+  /** 主进程 IPC 抛出的错误带「Error invoking remote method ...」外壳和系统原文，统一整理成一句人话 */
+  function ipcErrText(err, fallback) {
+    var m = err && err.message ? String(err.message) : String(err == null ? '' : err);
+    m = m.replace(/^Error invoking remote method '[^']*':\s*/i, '').replace(/^(Error|Uncaught Error):\s*/i, '').trim();
+    if (!m) return fallback || '操作失败';
+    if (/ENOENT|no such file/i.test(m) || m.indexOf('文件不存在') >= 0) return '文件不存在';
+    if (m.indexOf('只能操作本程序保存的文件') >= 0) return '该文件不在本程序的下载记录中，已拒绝操作';
+    if (m.indexOf('文件不在下载目录内') >= 0) return '该文件不在当前下载目录内，已拒绝操作';
+    if (m.indexOf('不支持的文件类型') >= 0) return '不支持对该类型文件执行此操作';
+    if (m.indexOf('无效文件路径') >= 0) return '文件路径无效';
+    return m.length > 80 ? m.slice(0, 80) + '…' : m;
+  }
+  function isMissingFileErr(err) {
+    return /ENOENT|no such file|文件不存在/i.test(String((err && err.message) || err || ''));
+  }
   function actOpenFile(pathOrName) {
     if (window.biliAPI && window.biliAPI.openFile) {
       invokeBridge(function () { return window.biliAPI.openFile(pathOrName); }).then(function (r) {
-        if (!IS_ANDROID && (!r || !r.ok)) showToast('❌ ' + ((r && r.error) || '文件不存在'), 'fail');
-      }).catch(function (e) { showToast('❌ ' + (e && e.message ? e.message : '无法打开文件'), 'fail'); });
+        if (!IS_ANDROID && (!r || !r.ok)) showToast('❌ ' + ipcErrText(r && r.error, '文件不存在'), 'fail');
+      }).catch(function (e) { showToast('❌ ' + ipcErrText(e, '无法打开文件'), 'fail'); });
     } else {
       showToast('当前环境不支持直接打开文件', 'warn');
     }
@@ -3227,8 +3242,8 @@
   function actOpenFolder(pathOrName) {
     if (window.biliAPI && window.biliAPI.openFolder) {
       invokeBridge(function () { return window.biliAPI.openFolder(pathOrName); }).then(function (r) {
-        if (!IS_ANDROID && (!r || !r.ok)) showToast('❌ ' + ((r && r.error) || '文件不存在'), 'fail');
-      }).catch(function (e) { showToast('❌ ' + (e && e.message ? e.message : '无法打开目录'), 'fail'); });
+        if (!IS_ANDROID && (!r || !r.ok)) showToast('❌ ' + ipcErrText(r && r.error, '文件不存在'), 'fail');
+      }).catch(function (e) { showToast('❌ ' + ipcErrText(e, '无法打开目录'), 'fail'); });
     } else if (window.biliAPI && window.biliAPI.openFile) {
       // 降级：无定位能力则尝试直接打开
       actOpenFile(pathOrName);
@@ -3252,10 +3267,23 @@
             removeTaskProcess(t);
           }
         });
+      } else if (id && isMissingFileErr(r && r.error)) {
+        // 文件已被手动删掉：留着这条记录只能靠「清空历史」整体清，直接允许移除这条僵尸记录
+        removeHistoryRecord(id);
+        showToast('文件已不存在，已从下载记录中移除', 'warn');
+        if (refreshFn) refreshFn();
       } else {
-        showToast('❌ ' + ((r && r.error) || '删除失败'), 'fail');
+        showToast('❌ ' + ipcErrText(r && r.error, '删除失败'), 'fail');
       }
-    }).catch(function (e) { showToast('❌ ' + (e && e.message ? e.message : '删除失败'), 'fail'); });
+    }).catch(function (e) {
+      if (id && isMissingFileErr(e)) {
+        removeHistoryRecord(id);
+        showToast('文件已不存在，已从下载记录中移除', 'warn');
+        if (refreshFn) refreshFn();
+        return;
+      }
+      showToast('❌ ' + ipcErrText(e, '删除失败'), 'fail');
+    });
   }
 
   /* ---------- v1.5：跨重启续传（保留分片目录，重启后继续下载） ---------- */
@@ -3951,7 +3979,10 @@
       empty.textContent = T('emptyQueue');
       queueList.appendChild(empty);
       if (queueSub) queueSub.textContent = '暂无下载任务 · 解析视频后会自动进入队列';
-      if (queueClearDone) queueClearDone.hidden = true;
+      // 空队列时四个批量按钮都无用，统一隐藏，避免露出一个点了没反应的按钮
+      [queueCancelAll, queueClearDone, $('queue-pause-all'), $('queue-continue-all')].forEach(function (btn) {
+        if (btn) btn.hidden = true;
+      });
       updateQueueOrb();
       return;
     }
@@ -5059,6 +5090,18 @@
   var QNS = [[120, '4K 超清'], [112, '1080P 高码率'], [80, '1080P 高清'], [64, '720P 高清'], [32, '480P 清晰'], [16, '360P 流畅']];
   // PGC 专属扩展档：HDR / 60 帧只在番剧 / 电影页展示
   var PGC_QNS = [[125, '真彩 HDR'], [120, '4K 超清'], [116, '1080P 60帧'], [112, '1080P 高码率'], [80, '1080P 高清'], [74, '720P 60帧'], [64, '720P 高清'], [32, '480P 清晰'], [16, '360P 流畅']];
+  // 清晰度文案随界面语言走：上面两张表只作默认（中文）兜底，避免英文界面里一半中文一半英文
+  var QN_TEXT = {
+    zh: { '125': '真彩 HDR', '120': '4K 超清', '116': '1080P 60帧', '112': '1080P 高码率', '80': '1080P 高清', '74': '720P 60帧', '64': '720P 高清', '32': '480P 清晰', '16': '360P 流畅', '6': '240P 流畅' },
+    en: { '125': 'HDR', '120': '4K Ultra HD', '116': '1080P 60fps', '112': '1080P High', '80': '1080P HD', '74': '720P 60fps', '64': '720P HD', '32': '480P', '16': '360P', '6': '240P' }
+  };
+  function qnTextOf(qn, fallback) {
+    var table = QN_TEXT[curLang] || QN_TEXT.zh;
+    return table[String(qn)] || fallback;
+  }
+  function qnMissSuffix() {
+    return curLang === 'en' ? ' (not in source)' : '（原视频无该分辨率）';
+  }
   fillQnOptions();
 
   dlBtn.addEventListener('click', startDownload);
@@ -5328,7 +5371,16 @@
       });
       sel.value = prev;
     };
-    map(qnSelect, I18N[curLang].qnLabels || I18N.zh.qnLabels);
+    // 清晰度档位按语言重建（QNS/PGC_QNS 里的中文只是兜底），禁用档保留「原视频无该分辨率」后缀
+    if (qnSelect) {
+      var qv = qnSelect.value;
+      Array.prototype.forEach.call(qnSelect.options, function (o) {
+        var miss = o.disabled;
+        var base = qnTextOf(o.value, I18N.zh.qnLabels[o.value] || o.textContent);
+        o.textContent = base + (miss ? qnMissSuffix() : '');
+      });
+      qnSelect.value = qv;
+    }
     map(encSelect, I18N[curLang].encLabels || I18N.zh.encLabels);
     map(fmtSelect, I18N[curLang].fmtLabels || I18N.zh.fmtLabels);
     map(afSelect, I18N[curLang].afLabels || I18N.zh.afLabels);
@@ -5361,6 +5413,8 @@
       if (k && d[k] !== undefined) el.setAttribute('placeholder', d[k]);
     });
     rebuildSelectTexts();
+    // 已解析出视频时，档位是按当前视频可用分辨率生成的，需按新语言整体重建一次
+    if (current) fillQnOptions();
     document.title = d.appTitle;
     try { localStorage.setItem('bili_lang', curLang); } catch (e) { }
     // 重渲染当前可见的动态区域，让状态/按钮文案跟随语言
