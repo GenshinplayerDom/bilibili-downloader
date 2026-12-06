@@ -99,7 +99,7 @@
   var watchHome = $('watch-home');
   var watchTopbarTitle = $('watch-title');
   var watchKindLabel = $('watch-kind');
-  var watchState = { from: null };
+  var watchState = { from: null, scrollY: 0, returnFocus: null };
   var hotWatchState = { item: null, current: null, loading: false, requestId: 0 };
   var hotRefresh = $('hot-refresh');
   var hotRefreshText = $('hot-refresh-text');
@@ -342,20 +342,48 @@
       return p.then(function (r) { if (timer) clearTimeout(timer); return r; },
         function (e) { if (timer) clearTimeout(timer); throw e; });
     };
-    /* ---------- 卡片标题被截断时，悬停显示完整标题 ---------- */
+    })();
+
+  /* ---------- 卡片标题被截断时，悬停显示完整标题 ---------- */
   (function () {
     var tip = $('title-tip');
     if (!tip) return;
     var currentCard = null;
+    // -webkit-line-clamp 会把 scrollHeight 压成盒子高度，直接比 scrollHeight 永远相等，
+    // 截断标题就永远弹不出浮层；改用同宽副本量一遍完整文本高度。
     function isClamped(el) {
       if (!el) return false;
-      return el.scrollHeight - el.clientHeight > 2 || el.scrollWidth - el.clientWidth > 2;
+      var rect = el.getBoundingClientRect();
+      if (rect.width < 1) return false;
+      var probe = el.cloneNode(true);
+      probe.style.position = 'absolute';
+      probe.style.left = '-9999px';
+      probe.style.top = '0';
+      probe.style.width = rect.width + 'px';
+      probe.style.height = 'auto';
+      probe.style.maxHeight = 'none';
+      probe.style.overflow = 'visible';
+      probe.style.visibility = 'hidden';
+      probe.style.pointerEvents = 'none';
+      probe.style.webkitLineClamp = 'unset';
+      probe.style.lineClamp = 'unset';
+      document.body.appendChild(probe);
+      var full = probe.getBoundingClientRect().height;
+      document.body.removeChild(probe);
+      return full - el.clientHeight > 1;
     }
-    function place(x, y) {
-      var w = tip.offsetWidth, h = tip.offsetHeight, pad = 16;
-      var left = x + pad, top = y + pad;
-      if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - pad);
-      if (top + h > window.innerHeight - 8) top = Math.max(8, y - h - pad);
+    // 浮层贴着被截断的那行标题：优先放标题上方（落在本卡封面下沿），
+    // 上方空间不够才翻到标题下方，最后按窗口边界收敛水平位置
+    function place(card, el) {
+      var r = (el && el.getBoundingClientRect) ? el.getBoundingClientRect() : card.getBoundingClientRect();
+      var w = tip.offsetWidth, h = tip.offsetHeight, gap = 8, pad = 8;
+      var left = r.left + (r.width - w) / 2;
+      left = Math.max(pad, Math.min(left, window.innerWidth - w - pad));
+      var top = r.top - h - gap;
+      if (top < pad) {
+        var below = r.bottom + gap;
+        top = (below + h <= window.innerHeight - pad) ? below : Math.max(pad, window.innerHeight - h - pad);
+      }
       tip.style.left = Math.round(left) + 'px';
       tip.style.top = Math.round(top) + 'px';
     }
@@ -363,12 +391,12 @@
       if (!tip.hidden) tip.hidden = true;
       currentCard = null;
     }
-    function show(card, el, ev) {
+    function show(card, el) {
       var text = (el.textContent || '').trim();
       if (!text) return hide();
       tip.textContent = text;
       tip.hidden = false;
-      place(ev.clientX, ev.clientY);
+      place(card, el);
     }
     document.addEventListener('mouseover', function (ev) {
       var card = (ev.target && ev.target.closest) ? ev.target.closest('.hot-card, .pgc-result-card') : null;
@@ -377,11 +405,7 @@
       var el = card.querySelector('.hot-title, .pgc-result-name');
       if (!el || !isClamped(el)) return hide();
       currentCard = card;
-      show(card, el, ev);
-    });
-    document.addEventListener('mousemove', function (ev) {
-      if (tip.hidden || !currentCard) return;
-      place(ev.clientX, ev.clientY);
+      show(card, el);
     });
     document.addEventListener('mouseout', function (ev) {
       if (!currentCard) return;
@@ -390,8 +414,8 @@
     });
     document.addEventListener('mousedown', hide, true);
     window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
   })();
-})();
 
   var IS_ANDROID = !!(window.biliAPI && typeof window.biliAPI.isAndroid === 'function' && window.biliAPI.isAndroid());
   var androidCbSeq = 0;
@@ -3404,6 +3428,7 @@
   }
 
   function openHistoryPanel() {
+    leaveWatchForOverlay();
     capturePrevView();
     historyPanel.hidden = false;
     if (mainContainer) mainContainer.hidden = true;
@@ -4064,6 +4089,7 @@
   }
   function openQueuePanel() {
     if (!queuePanel) return;
+    leaveWatchForOverlay();
     queuePanel.hidden = false;
     document.body.classList.add('queue-open');
     renderQueue();
@@ -5099,6 +5125,7 @@
     }
   }
   function openSettings() {
+    leaveWatchForOverlay();
     capturePrevView();
     settingsPanel.hidden = false;
     settingsMask.hidden = false;
@@ -6773,6 +6800,8 @@
     if (!item || !item.bvid) return;
     watchState.from = from === 'up' ? 'up' : 'hot';
     watchState.scrollY = window.scrollY || 0;
+    // 记住入口元素，关闭播放页后把焦点还回去（键盘用户不会掉到 body）
+    watchState.returnFocus = (document.activeElement && document.activeElement !== document.body) ? document.activeElement : null;
     if (watchKindLabel) watchKindLabel.textContent = watchState.from === 'up' ? 'UP 主投稿' : '热门推荐';
     if (watchTopbarTitle) watchTopbarTitle.textContent = item.title || '视频播放';
     if (mainContainer) mainContainer.hidden = true;
@@ -6782,7 +6811,13 @@
     if (pgcPage) pgcPage.hidden = true;
     if (videoWorkspace) videoWorkspace.hidden = true;
     if (listPanel) listPanel.hidden = true;
-    if (watchPage) { watchPage.hidden = false; watchPage.scrollTop = 0; }
+    if (watchPage) {
+      watchPage.hidden = false;
+      watchPage.scrollTop = 0;
+      // 播放页是整页视图，打开后把焦点移进来，Esc/Tab 才有明确的起点
+      if (!watchPage.hasAttribute('tabindex')) watchPage.setAttribute('tabindex', '-1');
+      try { watchPage.focus({ preventScroll: true }); } catch (e) { watchPage.focus(); }
+    }
     document.body.setAttribute('data-watch', watchState.from);
     selectHotVideo(item);
   }
@@ -6794,8 +6829,10 @@
     document.body.removeAttribute('data-watch');
     var from = watchState.from;
     var backY = watchState.scrollY || 0;
+    var backFocus = watchState.returnFocus;
     watchState.from = null;
     watchState.scrollY = 0;
+    watchState.returnFocus = null;
     if (mainContainer) mainContainer.hidden = false;
     if (from === 'up') {
       if (hotPage) hotPage.hidden = true;
@@ -6809,6 +6846,15 @@
       if (hotPage) hotPage.hidden = false;
     }
     try { window.scrollTo(0, backY); } catch (e) { }
+    // 焦点回到打开播放页的那张卡片，键盘用户接着从原位继续
+    if (backFocus && backFocus.isConnected && typeof backFocus.focus === 'function') {
+      try { backFocus.focus({ preventScroll: true }); } catch (e) { try { backFocus.focus(); } catch (e2) { } }
+    }
+  }
+  // 播放页是整页视图且层级高于侧栏浮层：从侧栏开面板前先退出播放页，
+  // 否则面板会被整页盖住，表现成「点了没反应」。同时把播放器停掉，避免音频在后台继续响。
+  function leaveWatchForOverlay() {
+    if (watchPage && !watchPage.hidden) closeWatch();
   }
   function selectHotVideo(item) {
     if (!item || !item.bvid || !hotWatch || !hotVideo) return;
@@ -6923,7 +6969,16 @@
   if (watchBack) watchBack.addEventListener('click', function () { closeWatch(); });
   if (watchHome) watchHome.addEventListener('click', function () { closeWatch(); goHome(); });
   document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape' && watchPage && !watchPage.hidden) { ev.preventDefault(); closeWatch(); }
+    if (ev.key !== 'Escape' || !watchPage || watchPage.hidden) return;
+    // 有浮层（设置 / 记录 / 队列 / 批量 / 详情 / 新手引导）盖在上面时，Esc 交给浮层处理，
+    // 否则一次 Esc 会同时关掉浮层和播放页。
+    var overlayOn = ['guide-modal', 'settings-panel', 'history-panel', 'queue-panel', 'batch-panel', 'list-panel', 'result'].some(function (id) {
+      var el = $(id);
+      return !!(el && !el.hidden);
+    });
+    if (overlayOn) return;
+    ev.preventDefault();
+    closeWatch();
   });
   if (hotWatchClose) hotWatchClose.addEventListener('click', function () {
     stopHotPlayback();
