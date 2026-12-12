@@ -568,28 +568,28 @@
 
     <!-- 界面模式 -->
     <section class="set-section">
-      <h3>界面模式</h3>
+      <h3 data-i18n="setUiMode">界面模式</h3>
       <div class="set-block">
-        <label for="ui-mode-select">布局</label>
+        <label for="ui-mode-select" data-i18n="setLayout">布局</label>
         <select id="ui-mode-select">
-          <option value="full" selected>完全版（显示全部选项）</option>
-          <option value="lite">精简版（隐藏高级选项）</option>
+          <option value="full" selected data-i18n="optFull">完全版（显示全部选项）</option>
+          <option value="lite" data-i18n="optLite">精简版（隐藏高级选项）</option>
         </select>
-        <div class="set-note">精简版会隐藏编码、封装、片段、定时等高级下载选项，下载能力不变。原顶部切换已移到这里。</div>
+        <div class="set-note" data-i18n="liteNote">精简版会隐藏编码、封装、片段、定时等高级下载选项，下载能力不变。原顶部切换已移到这里。</div>
       </div>
     </section>
 
     <!-- 默认下载地址（放在设置页顶部，可直接输入或选择文件夹） -->
     <section class="set-section" id="download-dir-section">
-      <h3>默认下载地址</h3>
+      <h3 data-i18n="setDownloadDir">默认下载地址</h3>
       <div class="set-block">
-        <label for="dl-dir-input">保存到</label>
-        <input type="text" id="dl-dir-input" placeholder="例如 D:\B站下载 或 C:\Users\你的用户名\Downloads" autocomplete="off" spellcheck="false">
+        <label for="dl-dir-input" data-i18n="saveTo">保存到</label>
+        <input type="text" id="dl-dir-input" placeholder="例如 D:\B站下载 或 C:\Users\你的用户名\Downloads" data-i18n-placeholder="dirPh" autocomplete="off" spellcheck="false">
         <div class="dl-dir-actions">
-          <button type="button" class="set-btn primary" id="dl-dir-save">保存地址</button>
-          <button type="button" class="set-btn" id="dl-dir-pick">选择文件夹</button>
-          <button type="button" class="set-btn" id="dl-dir-open">打开目录</button>
-          <button type="button" class="set-btn" id="dl-dir-reset">恢复默认</button>
+          <button type="button" class="set-btn primary" id="dl-dir-save" data-i18n="saveDir">保存地址</button>
+          <button type="button" class="set-btn" id="dl-dir-pick" data-i18n="pickFolder">选择文件夹</button>
+          <button type="button" class="set-btn" id="dl-dir-open" data-i18n="openDir">打开目录</button>
+          <button type="button" class="set-btn" id="dl-dir-reset" data-i18n="resetDefault">恢复默认</button>
         </div>
         <div class="set-note" id="dl-dir-note">视频、音频、字幕和封面都会保存到这里。可以直接粘贴绝对路径，也可以点「选择文件夹」。</div>
       </div>
@@ -597,68 +597,68 @@
 
     <!-- 代理 -->
     <section class="set-section" id="proxy-section">
-      <h3>代理方式</h3>
+      <h3 data-i18n="setProxy">代理方式</h3>
       <div class="set-block">
-        <label for="proxy-mode">模式</label>
+        <label for="proxy-mode" data-i18n="proxyModeLabel">模式</label>
         <select id="proxy-mode">
-          <option value="auto" selected>自动（推荐）</option>
-          <option value="local">仅本机代理</option>
-          <option value="custom">自定义代理地址</option>
+          <option value="auto" selected data-i18n="proxyAuto">自动（推荐）</option>
+          <option value="local" data-i18n="proxyLocal">仅本机代理</option>
+          <option value="custom" data-i18n="proxyCustom">自定义代理地址</option>
         </select>
       </div>
       <div class="set-block" id="custom-proxy-block" hidden>
-        <label for="custom-proxy">自定义地址</label>
+        <label for="custom-proxy" data-i18n="customAddr">自定义地址</label>
         <input type="text" id="custom-proxy" placeholder="http://127.0.0.1:8123">
       </div>
       <div class="set-block">
-        <label for="proxy-port">代理端口</label>
+        <label for="proxy-port" data-i18n="proxyPort">代理端口</label>
         <input type="number" id="proxy-port" value="8123" min="1" max="65535">
-        <div class="set-note">内置代理固定使用 8123 端口；自定义代理请直接在上方填写完整地址（含端口），此处无需修改。</div>
+        <div class="set-note" data-i18n="portNote">内置代理固定使用 8123 端口；自定义代理请直接在上方填写完整地址（含端口），此处无需修改。</div>
       </div>
       <div class="proxy-tip" id="proxy-tip" hidden></div>
-      <button type="button" class="set-btn primary" id="fix-btn">🔧 一键修复（无法获取代理时）</button>
-      <button type="button" class="set-btn" id="speedtest-btn">⚡ 代理测速</button>
+      <button type="button" class="set-btn primary" id="fix-btn" data-i18n="fixBtn">🔧 一键修复（无法获取代理时）</button>
+      <button type="button" class="set-btn" id="speedtest-btn" data-i18n="speedBtn">⚡ 代理测速</button>
       <div class="fix-logs" id="fix-logs" hidden></div>
     </section>
 
     <!-- 登录 -->
     <section class="set-section">
-      <h3>登录账号 <span class="set-hint">（获取更高清晰度）</span></h3>
+      <h3><span data-i18n="loginTitle">登录账号</span> <span class="set-hint" data-i18n="loginHint">（获取更高清晰度）</span></h3>
       <div class="set-row">
         <span class="login-state" id="login-state">未登录</span>
       </div>
-      <button type="button" class="set-btn primary" id="login-btn">登录哔哩哔哩</button>
-      <button type="button" class="set-btn" id="logout-btn" hidden>退出登录</button>
+      <button type="button" class="set-btn primary" id="login-btn" data-i18n="loginBtn">登录哔哩哔哩</button>
+      <button type="button" class="set-btn" id="logout-btn" hidden data-i18n="logoutBtn">退出登录</button>
       <div class="set-block" id="cookie-row" hidden>
-        <label for="cookie-input">网页版粘贴 Cookie</label>
+        <label for="cookie-input" data-i18n="cookieLabel">网页版粘贴 Cookie</label>
         <input type="text" id="cookie-input" placeholder="含 SESSDATA=…">
-        <button type="button" class="set-btn" id="cookie-save" style="margin-top:6px;width:100%;">保存 Cookie</button>
+        <button type="button" class="set-btn" id="cookie-save" style="margin-top:6px;width:100%;" data-i18n="cookieSave">保存 Cookie</button>
       </div>
       <div class="set-note" id="login-note"></div>
     </section>
 
     <!-- 收藏夹 -->
     <section class="set-section">
-      <h3>收藏夹（登录后可用）</h3>
-      <button type="button" class="set-btn" id="fav-btn">读取收藏夹</button>
+      <h3 data-i18n="favTitle">收藏夹（登录后可用）</h3>
+      <button type="button" class="set-btn" id="fav-btn" data-i18n="favBtn">读取收藏夹</button>
       <div class="fav-list" id="fav-list"></div>
-      <div class="set-note" id="fav-note">读取后点视频标题可解析并下载。</div>
+      <div class="set-note" id="fav-note" data-i18n="favNote">读取后点视频标题可解析并下载。</div>
     </section>
 
     <!-- 下载偏好 -->
     <section class="set-section">
-      <h3>下载偏好</h3>
+      <h3 data-i18n="prefTitle">下载偏好</h3>
       <div class="set-row">
-        <span class="set-label">下载限速</span>
+        <span class="set-label" data-i18n="rateLimit">下载限速</span>
         <span class="opt-inline">
-          <input type="number" id="rate-limit" min="0" step="100" placeholder="不限" style="width:110px"> <span>KB/s（0 = 不限）</span>
+          <input type="number" id="rate-limit" min="0" step="100" placeholder="不限" style="width:110px" data-i18n-placeholder="ratePh"> <span data-i18n="rateUnit">KB/s（0 = 不限）</span>
         </span>
       </div>
       <div class="set-row">
-        <label class="checkbox-label"><input type="checkbox" id="cache-lock"> 锁定下载地址缓存（永不过期）</label>
+        <label class="checkbox-label"><input type="checkbox" id="cache-lock"> <span data-i18n="cacheLock">锁定下载地址缓存（永不过期）</span></label>
       </div>
       <div class="set-row">
-        <span class="set-label">搜索每页数量</span>
+        <span class="set-label" data-i18n="pageSize">搜索每页数量</span>
         <select id="search-page-size" style="width:130px">
           <option value="20">20 个 / 页</option>
           <option value="30" selected>30 个 / 页（默认）</option>
@@ -667,7 +667,7 @@
         </select>
       </div>
       <div class="set-row">
-        <span class="set-label">同时下载数上限</span>
+        <span class="set-label" data-i18n="maxConc">同时下载数上限</span>
         <select id="max-concurrent" style="width:130px">
           <option value="1">1（最保守）</option>
           <option value="2">2</option>
@@ -682,38 +682,38 @@
       </div>
       <div class="set-note" id="conc-note">同时最多进行 N 项下载，其余任务自动排队等待，避免内存溢出。</div>
       <div class="set-row">
-        <span class="set-label">界面语言</span>
+        <span class="set-label" data-i18n="langLabel">界面语言</span>
         <select id="lang-select" style="width:130px">
           <option value="zh" selected>中文</option>
           <option value="en">English</option>
         </select>
       </div>
       <div class="set-row">
-        <button type="button" class="set-btn" id="set-export">导出设置</button>
-        <button type="button" class="set-btn" id="set-import">导入设置</button>
+        <button type="button" class="set-btn" id="set-export" data-i18n="exportBtn">导出设置</button>
+        <button type="button" class="set-btn" id="set-import" data-i18n="importBtn">导入设置</button>
       </div>
-      <div class="set-note">限速仅客户端生效；设置可导出为 JSON 文件迁移到其他设备。</div>
+      <div class="set-note" data-i18n="prefNote">限速仅客户端生效；设置可导出为 JSON 文件迁移到其他设备。</div>
     </section>
 
     <!-- 下载地址缓存 -->
     <section class="set-section">
-      <h3>下载地址</h3>
+      <h3 data-i18n="cacheTitle">下载地址</h3>
       <div class="set-row">
-        <span class="set-label">缓存条目</span>
+        <span class="set-label" data-i18n="cacheCountLabel">缓存条目</span>
         <span class="set-value" id="dl-cache-count">0 条</span>
       </div>
       <div class="set-row">
-        <button type="button" class="set-btn" id="dl-cache-clear">清除地址缓存</button>
-        <button type="button" class="set-btn" id="dl-cache-refresh">重新获取当前地址</button>
+        <button type="button" class="set-btn" id="dl-cache-clear" data-i18n="cacheClear">清除地址缓存</button>
+        <button type="button" class="set-btn" id="dl-cache-refresh" data-i18n="cacheRefresh">重新获取当前地址</button>
       </div>
-      <div class="set-note">首次下载自动获取直链并缓存（约 6 小时有效），后续下载自动复用，无需重复请求接口。</div>
+      <div class="set-note" data-i18n="cacheNote">首次下载自动获取直链并缓存（约 6 小时有效），后续下载自动复用，无需重复请求接口。</div>
     </section>
 
     <!-- 网络重置 -->
     <section class="set-section">
-      <h3>网络重置 <span class="set-hint">（被 B 站临时拉黑 / 清晰度降级时使用）</span></h3>
+      <h3><span data-i18n="netTitle">网络重置</span> <span class="set-hint" data-i18n="netHint">（被 B 站临时拉黑 / 清晰度降级时使用）</span></h3>
       <div class="set-note">固定网络中短时间向 bilibili.com 发送大量数据流，可能被哔哩哔哩临时拉黑，导致视频只能获取低清晰度或下载速度骤降。点击下方按钮将自动执行：刷新 DNS 缓存 → 释放并重新获取 IP → 重置 Winsock → 重置 IP 堆栈（需管理员授权，会短暂断网）。重置完成后请重启电脑并重新打开本软件。</div>
-      <button type="button" class="set-btn primary" id="net-reset-btn">🔄 一键重置网络</button>
+      <button type="button" class="set-btn primary" id="net-reset-btn" data-i18n="netBtn">🔄 一键重置网络</button>
       <div class="fix-logs" id="net-reset-logs" hidden></div>
     </section>
 
@@ -736,39 +736,39 @@
     <section class="set-section" id="update-section">
       <h3 data-i18n="update">版本与更新</h3>
       <div class="set-row">
-        <span class="set-label">当前版本</span>
+        <span class="set-label" data-i18n="curVersion">当前版本</span>
         <span class="set-value" id="app-version">v1.5.0</span>
       </div>
       <div class="set-row">
-        <span class="set-label">更新检查</span>
-        <button type="button" class="set-link" id="check-update-btn">检查更新</button>
+        <span class="set-label" data-i18n="updateCheck">更新检查</span>
+        <button type="button" class="set-link" id="check-update-btn" data-i18n="checkUpdateBtn">检查更新</button>
       </div>
-      <div class="set-note" id="update-info">启动时自动检查 GitHub Releases 新版本；有新版本时会提示前往下载。</div>
+      <div class="set-note" id="update-info" data-i18n="updateNote">启动时自动检查 GitHub Releases 新版本；有新版本时会提示前往下载。</div>
     </section>
 
     <!-- 开源信息 -->
     <section class="set-section">
-      <h3>开源信息</h3>
+      <h3 data-i18n="ossTitle">开源信息</h3>
       <div class="set-row">
-        <span class="set-label">开源协议</span>
+        <span class="set-label" data-i18n="ossLicense">开源协议</span>
         <span class="set-value">MIT License</span>
       </div>
       <div class="set-row">
-        <span class="set-label">项目</span>
-        <span class="set-value">哔哩下载器 · GenshinplayerDom</span>
+        <span class="set-label" data-i18n="ossProject">项目</span>
+        <span class="set-value" data-i18n="ossProjectName">哔哩下载器 · GenshinplayerDom</span>
       </div>
       <div class="set-row">
-        <span class="set-label">源码仓库</span>
+        <span class="set-label" data-i18n="ossRepo">源码仓库</span>
         <button type="button" class="set-link" id="github-link">github.com/GenshinplayerDom/bilibili-downloader</button>
       </div>
-      <div class="set-note">本项目基于 MIT 协议开源，可自由使用、修改与分发，请保留署名「GenshinplayerDom」并遵循协议条款。点击上方仓库地址可在浏览器中打开 GitHub 源码页。</div>
+      <div class="set-note" data-i18n="ossNote">本项目基于 MIT 协议开源，可自由使用、修改与分发，请保留署名「GenshinplayerDom」并遵循协议条款。点击上方仓库地址可在浏览器中打开 GitHub 源码页。</div>
     </section>
 
     <!-- 支持作者 -->
     <section class="set-section">
       <h3 data-i18n="support">支持作者</h3>
-      <div class="set-note">本软件完全免费开源。如果您觉得好用，可以请作者喝杯奶茶，您的支持便是我最大的动力 ❤</div>
-      <button type="button" class="set-btn primary" id="support-btn">❤ 支持作者</button>
+      <div class="set-note" data-i18n="supportNote">本软件完全免费开源。如果您觉得好用，可以请作者喝杯奶茶，您的支持便是我最大的动力 ❤</div>
+      <button type="button" class="set-btn primary" id="support-btn" data-i18n="supportBtn">❤ 支持作者</button>
     </section>
 
     <!-- 署名 -->

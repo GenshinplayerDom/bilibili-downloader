@@ -466,8 +466,10 @@
         if (lis[li].textContent.indexOf('网络被限速') >= 0) lis[li].hidden = true;
       }
     }
-  } else if (!tokenMeta) {
-    // 网站端（纯静态托管）：显示「自定义代理地址」输入框，支持填写电脑局域网地址（如 http://192.168.1.5:8123）
+  } else if (!tokenMeta && !window.biliAPI) {
+    // 网站端（纯静态托管，无原生桥）：显示「自定义代理地址」输入框，支持填写电脑局域网地址（如 http://192.168.1.5:8123）
+    // 注意：桌面端走 loadFile，没有 server.js 注入的 token，但本身有 biliAPI；不能再按网站端处理，否则会把
+    // 「代理方式 / 端口」藏起来、只留一个填了也不生效的自定义地址框
     if (customProxyBlock) customProxyBlock.hidden = false;
     // 隐藏桌面专属的「代理方式」下拉与端口输入（网站端以自定义地址为准）
     var wm = document.getElementById('proxy-mode');
@@ -617,13 +619,13 @@
     if (proxyDot && proxyState) {
       if (!useProxy) {
         proxyDot.className = 'proxy-dot off';
-        proxyState.textContent = '直连';
+        proxyState.textContent = T('proxyDirect');
       } else if (alive) {
         proxyDot.className = 'proxy-dot ok';
-        proxyState.textContent = '已连接';
+        proxyState.textContent = T('proxyOn');
       } else {
         proxyDot.className = 'proxy-dot bad';
-        proxyState.textContent = '未连接';
+        proxyState.textContent = T('proxyOff');
       }
     }
     if (proxyTip) {
@@ -631,10 +633,10 @@
       var tipHtml = null;
       if (!useProxy) {
         proxyTip.className = 'proxy-tip off';
-        tip = '已选择直接请求模式：B 站接口默认不允许浏览器跨域直连，若提取失败请改回「自动」并启动本地代理';
+        tip = T('proxyTipOff');
       } else if (alive) {
         proxyTip.className = 'proxy-tip ok';
-        tip = '代理已连接，可正常提取链接';
+        tip = T('proxyTipOk');
       } else {
         proxyTip.className = 'proxy-tip bad';
         if (!window.biliAPI && !tokenMeta) {
@@ -645,7 +647,7 @@
           // pairBase 来自用户设置（可被导入的设置文件篡改），拼进 href 前必须转义，避免 DOM XSS
           tipHtml = '网站端需搭配本机代理并完成一次性授权：① 在电脑上运行 start-server.bat（Windows）或 node server.js（Mac / Linux）；② 在该电脑浏览器 <a href="' + escAttr(pairLink) + '" target="_blank" rel="noopener" style="color:#ff3b7a;font-weight:700;text-decoration:underline;">打开授权页并点击「授权」</a>；③ 回本页刷新。手机使用：电脑改用 start-server.bat --lan（或 node server.js --lan），并在设置-代理-自定义地址填 http://&lt;电脑局域网IP&gt;:8123';
         } else {
-          tip = '代理未连接：' + (webPairError || '请确认本地代理正在运行') + '；网页版若刚重启过代理，请重新打开 http://127.0.0.1:8123/pair 授权后刷新，或点击设置中的「一键修复」';
+          tip = T('proxyDown', webPairError || T('proxyRunHint'));
         }
       }
       if (tipHtml) proxyTip.innerHTML = tipHtml; else proxyTip.textContent = tip;
@@ -2747,7 +2749,7 @@
   function updateDlCacheCount() {
     if (dlCacheCount) {
       var n = Object.keys(dlCache).length;
-      dlCacheCount.textContent = n + ' 条';
+      dlCacheCount.textContent = T('cacheCountUnit', n);
     }
   }
 
@@ -4872,7 +4874,9 @@
   var currentUid = null;   // 当前登录 UID（用于下载地址缓存隔离）
   var loginLogged = false; // 已登录标志（uid 可能为空时的兜底指纹）
 
+  var lastLoginInfo = null;
   function renderLoginState(info) {
+    lastLoginInfo = info || {};
     var logged = !!(info && info.logged);
     // SESSDATA 存在但 nav 判定未登录：Cookie 已过期，界面不能继续显示「已登录」
     var expired = logged && !!(info && info.expired);
@@ -4891,12 +4895,12 @@
     currentUid = uid;
     if (loginStateEl) {
       loginStateEl.textContent = expired
-        ? ('登录已过期（UID ' + (info.uid || '') + '），请重新登录')
-        : logged ? ('已登录（UID ' + (info.uid || '') + '）') : '未登录';
+        ? T('loginExpired', info.uid || '')
+        : logged ? T('loginOn', info.uid || '') : T('loginOff');
       loginStateEl.className = 'login-state' + (logged && !expired ? ' logged' : '');
     }
     if (loginBadge) {
-      loginBadge.textContent = expired ? '登录过期' : logged ? '已登录' : '未登录';
+      loginBadge.textContent = expired ? T('badgeExpired') : logged ? T('badgeOn') : T('badgeOff');
       loginBadge.className = 'login-badge' + (logged && !expired ? ' on' : '');
     }
     if (loginBtn) loginBtn.hidden = logged && !expired;
@@ -5326,6 +5330,44 @@
       clearDone: '清除已完成', selectAll: '全选', unselectAll: '全不选', dlSelected: '一键下载勾选（%s）',
       interruptAll: '中断/取消全部', continueAll: '继续全部', emptyQueue: '暂无下载任务', emptyHistory: '暂无下载记录', clearHistory: '清空历史',
       audioFmt: '格式', mp3q: 'MP3 音质',
+      // 设置面板（1.8.20 补全）
+      langSwitched: '语言已切换：%s',
+      proxyDirect: '直连', proxyOn: '已连接', proxyOff: '未连接',
+      proxyTipOk: '代理已连接，可正常提取链接',
+      proxyTipOff: '已选择直接请求模式：B 站接口默认不允许浏览器跨域直连，若提取失败请改回「自动」并启动本地代理',
+      proxyRunHint: '请确认本地代理正在运行',
+      proxyDown: '代理未连接：%s；网页版若刚重启过代理，请重新打开 http://127.0.0.1:8123/pair 授权后刷新，或点击设置中的「一键修复」',
+      setUiMode: '界面模式', setLayout: '布局', optFull: '完全版（显示全部选项）', optLite: '精简版（隐藏高级选项）',
+      liteNote: '精简版会隐藏编码、封装、片段、定时等高级下载选项，下载能力不变。原顶部切换已移到这里。',
+      setDownloadDir: '默认下载地址', saveTo: '保存到', saveDir: '保存地址', pickFolder: '选择文件夹', openDir: '打开目录', resetDefault: '恢复默认',
+      dirPh: '例如 D:\\B站下载 或 C:\\Users\\你的用户名\\Downloads',
+      dirNoteInUse: '当前保存到：%s。可直接输入绝对路径，或点「选择文件夹」。',
+      dirNoteFail: '读取当前下载地址失败，可重新输入后保存。',
+      setProxy: '代理方式', proxyModeLabel: '模式', proxyAuto: '自动（推荐）', proxyLocal: '仅本机代理', proxyCustom: '自定义代理地址',
+      customAddr: '自定义地址', proxyPort: '代理端口',
+      portNote: '内置代理固定使用 8123 端口；自定义代理请直接在上方填写完整地址（含端口），此处无需修改。',
+      fixBtn: '🔧 一键修复（无法获取代理时）', speedBtn: '⚡ 代理测速',
+      loginTitle: '登录账号', loginHint: '（获取更高清晰度）', loginBtn: '登录哔哩哔哩', logoutBtn: '退出登录',
+      cookieLabel: '网页版粘贴 Cookie', cookieSave: '保存 Cookie',
+      favTitle: '收藏夹（登录后可用）', favBtn: '读取收藏夹',
+      favNote: '读取后点视频标题可解析并下载。',
+      prefTitle: '下载偏好', rateLimit: '下载限速', ratePh: '不限', rateUnit: 'KB/s（0 = 不限）',
+      cacheLock: '锁定下载地址缓存（永不过期）', pageSize: '搜索每页数量', maxConc: '同时下载数上限', langLabel: '界面语言',
+      exportBtn: '导出设置', importBtn: '导入设置',
+      prefNote: '限速仅客户端生效；设置可导出为 JSON 文件迁移到其他设备。',
+      concNote: '当前上限 %s：同时最多进行 %s 项下载，其余自动排队等待，避免内存溢出。',
+      concNoteHint: '（检测到内存约 %s GB，建议上限 ≤%s）',
+      cacheTitle: '下载地址', cacheCountLabel: '缓存条目', cacheCountUnit: '%s 条',
+      cacheClear: '清除地址缓存', cacheRefresh: '重新获取当前地址',
+      cacheNote: '首次下载自动获取直链并缓存（约 6 小时有效），后续下载自动复用，无需重复请求接口。',
+      netTitle: '网络重置', netHint: '（被 B 站临时拉黑 / 清晰度降级时使用）', netBtn: '🔄 一键重置网络',
+      curVersion: '当前版本', updateCheck: '更新检查', checkUpdateBtn: '检查更新',
+      ossTitle: '开源信息', ossLicense: '开源协议', ossProject: '项目', ossRepo: '源码仓库', ossProjectName: '哔哩下载器 · GenshinplayerDom',
+      ossNote: '本项目基于 MIT 协议开源，可自由使用、修改与分发，请保留署名「GenshinplayerDom」并遵循协议条款。点击上方仓库地址可在浏览器中打开 GitHub 源码页。',
+      supportNote: '本软件完全免费开源。如果您觉得好用，可以请作者喝杯奶茶，您的支持便是我最大的动力 ❤', supportBtn: '❤ 支持作者',
+      updateNote: '启动时自动检查 GitHub Releases 新版本；有新版本时会提示前往下载。',
+      loginExpired: '登录已过期（UID %s），请重新登录', loginOn: '已登录（UID %s）', loginOff: '未登录',
+      badgeExpired: '登录过期', badgeOn: '已登录', badgeOff: '未登录',
       qnLabels: { '116': '1080P60', '80': '1080P 高清', '64': '720P 高清', '32': '480P', '16': '360P', '6': '240P' },
       encLabels: { auto: '自动（兼容优先 · 推荐）', h264: 'H.264（最兼容）', h265: 'H.265（高压缩）', av1: 'AV1（最高压缩）' },
       fmtLabels: { mp4: 'MP4（通用兼容）', mkv: 'MKV（保留全部音轨/字幕）' },
@@ -5346,6 +5388,44 @@
       clearDone: 'Clear Done', selectAll: 'Select All', unselectAll: 'Unselect All', dlSelected: 'Download Selected (%s)',
       interruptAll: 'Stop All', continueAll: 'Resume All', emptyQueue: 'No tasks', emptyHistory: 'No history', clearHistory: 'Clear History',
       audioFmt: 'Format', mp3q: 'MP3 Quality',
+      // Settings panel
+      langSwitched: 'Language switched: %s',
+      proxyDirect: 'Direct', proxyOn: 'Connected', proxyOff: 'Offline',
+      proxyTipOk: 'Proxy connected — links can be fetched',
+      proxyTipOff: 'Direct mode: Bilibili does not allow cross-origin calls from the page; switch back to Auto and start the local proxy if fetching fails',
+      proxyRunHint: 'make sure the local proxy is running',
+      proxyDown: 'Proxy not connected: %s. If the proxy just restarted, reopen http://127.0.0.1:8123/pair to authorize and refresh, or click "Repair proxy" in Settings',
+      setUiMode: 'Interface', setLayout: 'Layout', optFull: 'Full (show all options)', optLite: 'Lite (hide advanced options)',
+      liteNote: 'Lite mode hides codec, container, clip and timer options; downloading works the same.',
+      setDownloadDir: 'Download folder', saveTo: 'Save to', saveDir: 'Save path', pickFolder: 'Choose folder', openDir: 'Open folder', resetDefault: 'Reset',
+      dirPh: 'e.g. D:\\BiliDownloads or C:\\Users\\You\\Downloads',
+      dirNoteInUse: 'Saving to: %s. Paste an absolute path, or click "Choose folder".',
+      dirNoteFail: 'Could not read the current folder. Type a path and save again.',
+      setProxy: 'Proxy', proxyModeLabel: 'Mode', proxyAuto: 'Auto (recommended)', proxyLocal: 'Local proxy only', proxyCustom: 'Custom proxy URL',
+      customAddr: 'Custom URL', proxyPort: 'Proxy port',
+      portNote: 'The built-in proxy always uses port 8123. For a custom proxy, put the full address (with port) above; nothing to change here.',
+      fixBtn: '🔧 Repair proxy', speedBtn: '⚡ Test proxy speed',
+      loginTitle: 'Account', loginHint: '(unlock higher quality)', loginBtn: 'Sign in to Bilibili', logoutBtn: 'Sign out',
+      cookieLabel: 'Paste browser cookie', cookieSave: 'Save cookie',
+      favTitle: 'Favorites (after sign-in)', favBtn: 'Load favorites',
+      favNote: 'Click a title after loading to parse and download it.',
+      prefTitle: 'Preferences', rateLimit: 'Speed limit', ratePh: 'unlimited', rateUnit: 'KB/s (0 = unlimited)',
+      cacheLock: 'Lock URL cache (never expires)', pageSize: 'Results per page', maxConc: 'Concurrent downloads', langLabel: 'Language',
+      exportBtn: 'Export', importBtn: 'Import',
+      prefNote: 'Speed limit applies to the desktop app only; settings can be exported to JSON.',
+      concNote: 'Up to %s downloads at once: %s running, the rest queue automatically to save memory.',
+      concNoteHint: '(about %s GB RAM detected, keep the limit at or below %s)',
+      cacheTitle: 'Download URLs', cacheCountLabel: 'Cached', cacheCountUnit: '%s entries',
+      cacheClear: 'Clear URL cache', cacheRefresh: 'Refetch current URL',
+      cacheNote: 'Direct links are fetched once and cached (valid ~6h), then reused.',
+      netTitle: 'Network reset', netHint: '(when throttled or stuck at low quality)', netBtn: '🔄 Reset network',
+      curVersion: 'Version', updateCheck: 'Check for updates', checkUpdateBtn: 'Check now',
+      ossTitle: 'Open source', ossLicense: 'License', ossProject: 'Project', ossRepo: 'Repository', ossProjectName: 'Bili Downloader · GenshinplayerDom',
+      ossNote: 'MIT licensed — free to use, modify and redistribute; keep the \'GenshinplayerDom\' credit and follow the license. Click the repository link above to open it on GitHub.',
+      supportNote: 'This app is free and open source. If you find it useful, you can buy the author a coffee ❤', supportBtn: '❤ Support author',
+      updateNote: 'Checks GitHub Releases on startup and tells you when a new version is available.',
+      loginExpired: 'Session expired (UID %s), please sign in again', loginOn: 'Signed in (UID %s)', loginOff: 'Not signed in',
+      badgeExpired: 'Expired', badgeOn: 'Signed in', badgeOff: 'Guest',
       qnLabels: { '116': '1080P60', '80': '1080P HD', '64': '720P HD', '32': '480P', '16': '360P', '6': '240P' },
       encLabels: { auto: 'Auto (Compatible)', h264: 'H.264', h265: 'H.265', av1: 'AV1' },
       fmtLabels: { mp4: 'MP4', mkv: 'MKV' },
@@ -5354,6 +5434,35 @@
       pageLabels: { '20': '20 / page', '30': '30 / page (default)', '50': '50 / page', '100': '100 / page' }
     }
   };
+  // 使用教程整段按语言替换（条目里带 <b>，逐条加 data-i18n 会丢标签）
+  var TUTORIAL_ITEMS = {
+    zh: [
+      '<b>提取</b>：粘贴 B 站视频链接 / BV 号 / av 号 / 番剧链接，自动识别并显示视频信息。',
+      '<b>下载视频</b>：选择清晰度与线程数，点击「下载」。未登录通常仅 360P~480P，登录后可解锁更高清晰度。',
+      '<b>下载音频</b>：切换「音频」标签，默认 M4A 原版音频直取，可选 MP3 转码（码率可选）。',
+      '<b>多任务</b>：可同时下载多个视频 / 音频，每个任务独立进度；任务在本次使用期间保留，可打开 / 定位 / 删除文件；左下角「🕘」查看历史下载记录。',
+      '<b>登录</b>：Windows 客户端版点击「登录哔哩哔哩」在应用内扫码登录；Android / 网页版粘贴 Cookie（含 SESSDATA）。',
+      '<b>代理异常</b>：确认左上角代理状态为绿色；异常时点击「一键修复」。Android 版代理内置于应用，无需额外操作。',
+      '<b>网络被限速 / 清晰度降级</b>：固定网络中短时间向 bilibili.com 发送大量数据流，可能被哔哩哔哩临时拉黑（表现为视频只能获取低清晰度、下载速度骤降）。可在下方「网络重置」一键重置网络（刷新 DNS、释放/重新获取 IP、重置 Winsock 与 IP 堆栈），或切换网络后重启软件即可恢复。',
+      '<b>在线播放</b>：视频详情页「返回列表」旁或封面播放三角可在线播放，默认 1080P（未登录自动 720P）。如遇无法播放，优先尝试网络重置后重试。'
+    ],
+    en: [
+      '<b>Fetch</b>: paste a Bilibili video link, BV / av id or bangumi link — the title and details load automatically.',
+      '<b>Download video</b>: pick quality and thread count, then hit Download. Without signing in you usually get 360P–480P; sign in to unlock higher quality.',
+      '<b>Download audio</b>: switch to the Audio tab. M4A (original) is fetched directly; MP3 transcoding is optional with a bitrate choice.',
+      '<b>Multiple tasks</b>: several videos / audios can run at once, each with its own progress. Tasks stay for the session and can be opened / revealed / deleted; the clock icon at bottom-left shows download history.',
+      '<b>Sign in</b>: on Windows, click “Sign in to Bilibili” and scan the QR code in the app; on Android / web, paste a cookie containing SESSDATA.',
+      '<b>Proxy problems</b>: make sure the proxy indicator at top-left is green, otherwise click “Repair proxy”. On Android the proxy is built in.',
+      '<b>Throttled / low quality</b>: heavy traffic to bilibili.com in a short time can get you temporarily limited (only low quality available, slow downloads). Use “Network reset” below (flush DNS, renew IP, reset Winsock and IP stack), or switch networks and restart the app.',
+      '<b>Online playback</b>: click the play triangle on the cover or next to “Back to list” to stream — 1080P by default, 720P when signed out. If playback fails, try a network reset first.'
+    ]
+  };
+  function renderTutorial() {
+    var ol = document.querySelector('.tutorial');
+    if (!ol) return;
+    var items = TUTORIAL_ITEMS[curLang] || TUTORIAL_ITEMS.zh;
+    ol.innerHTML = items.map(function (t) { return '<li>' + t + '</li>'; }).join('');
+  }
   var curLang = 'zh';
   function T(k, a1, a2) {
     var d = I18N[curLang] || I18N.zh;
@@ -5423,7 +5532,19 @@
     if (queuePanel && !queuePanel.hidden) renderQueue();
     if (historyPanel && !historyPanel.hidden) renderHistory();
     if (listPanel && !listPanel.hidden) renderListTable();
-    showToast('语言已切换：' + (curLang === 'en' ? 'English' : '中文'), 'ok');
+    // 设置面板里由脚本写入的文案（代理状态、保存目录、并发说明、缓存条数）也要跟着换语言
+    try { if (typeof updateProxyUi === 'function') updateProxyUi(proxyAlive); } catch (e) { }
+    if (dlDirNote && dlDirInput && dlDirInput.value) dlDirNote.textContent = T('dirNoteInUse', dlDirInput.value);
+    if (typeof applyMaxConcurrent === 'function') applyMaxConcurrent(maxConcurrent);
+    if (typeof updateDlCacheCount === 'function') updateDlCacheCount();
+    if (typeof renderTutorial === 'function') renderTutorial();
+    // 登录状态：没有缓存过就不重新探测，避免切语言时误清下载地址缓存
+    if (lastLoginInfo) { if (typeof renderLoginState === 'function') renderLoginState(lastLoginInfo); }
+    else {
+      if (loginStateEl) loginStateEl.textContent = T('loginOff');
+      if (loginBadge) loginBadge.textContent = T('badgeOff');
+    }
+    showToast(T('langSwitched', curLang === 'en' ? 'English' : '中文'), 'ok');
   }
   var dlBtnText = $('dl-btn-text');
   if (dlBtnText) dlBtnText.textContent = T('download');
@@ -6009,8 +6130,8 @@
     if (concNote) {
       var mem = (typeof navigator !== 'undefined' && navigator.deviceMemory) ? navigator.deviceMemory : 0;
       var suggest = mem >= 16 ? 12 : mem >= 8 ? 8 : mem >= 4 ? 4 : 2;
-      concNote.textContent = '当前上限 ' + maxConcurrent + '：同时最多进行 ' + maxConcurrent + ' 项下载，其余自动排队等待，避免内存溢出。' +
-        (mem ? '（检测到内存约 ' + mem + ' GB，建议上限 ≤' + suggest + '）' : '');
+      concNote.textContent = T('concNote', maxConcurrent, maxConcurrent) +
+        (mem ? T('concNoteHint', mem, suggest) : '');
     }
   }
   try {
@@ -6245,7 +6366,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.8.19';
+  var APP_VERSION = '1.8.20';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6471,11 +6592,11 @@
         dlDirInput.value = dir;
         dlDirInput.title = dir;
       }
-      if (dlDirNote) dlDirNote.textContent = '当前保存到：' + dir + '。可直接输入绝对路径，或点「选择文件夹」。';
+      if (dlDirNote) dlDirNote.textContent = T('dirNoteInUse', dir);
     };
     if (d && typeof d.then === 'function') {
       d.then(render).catch(function () {
-        if (dlDirNote) dlDirNote.textContent = '读取当前下载地址失败，可重新输入后保存。';
+        if (dlDirNote) dlDirNote.textContent = T('dirNoteFail');
       });
     } else {
       render(d);
@@ -6589,7 +6710,7 @@
   // 下载地址缓存管理
   dlCacheClear.addEventListener('click', function () {
     clearDlCache();
-    dlCacheCount.textContent = '0 条';
+    dlCacheCount.textContent = T('cacheCountUnit', 0);
     setNote('ok', '已清除全部下载地址缓存，下次下载将重新获取');
   });
   dlCacheRefresh.addEventListener('click', function () {
