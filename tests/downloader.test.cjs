@@ -149,3 +149,47 @@ test('redirect destinations are revalidated before connecting', { timeout: 5000 
   f.downloader.validate = value => { const url = new URL(value); if (url.hostname !== '127.0.0.1') throw new Error('blocked host'); return url; };
   await assert.rejects(f.downloader.download(f.base, f.dest), /blocked host/);
 });
+
+test('resume relies on chunk metadata and never refetches finished ranges', { timeout: 10000 }, async t => {
+  const seen = [];
+  const f = await fixture(t, (req, res) => {
+    const range = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '');
+    if (!range || req.headers.range === 'bytes=0-0') return serve(data, req, res);
+    seen.push(req.headers.range);
+    const timer = setTimeout(() => serve(data, req, res), 20);
+    res.on('close', () => clearTimeout(timer));
+  }, { connections: 2 });
+  const control = new DownloadControl();
+  let tempDir = null, paused = false;
+  const job = f.downloader.download(f.base, f.dest, {
+    threads: 1, control, keepPartsOnAbort: true,
+    onTemp: td => { tempDir = td; },
+    onProgress: (_, bytes) => {
+      if (!paused && bytes >= 2048) { paused = true; control.pause(); setTimeout(() => control.cancel(), 30); }
+    }
+  });
+  await assert.rejects(job, { code: 'CANCELLED' });
+  assert.ok(fs.existsSync(path.join(tempDir, 'ranges.json')), '暂停后应写入已完成分片元数据');
+  assert.deepEqual(fs.readdirSync(tempDir).sort(), ['complete', 'ranges.json'], '工作目录只应有一个工作文件与区间元数据，不再逐分片落盘');
+  const meta = JSON.parse(fs.readFileSync(path.join(tempDir, 'ranges.json'), 'utf8'));
+  assert.equal(meta.version, 2);
+  assert.ok(meta.done.length >= 1);
+  const finishedRanges = meta.done.map(index => 'bytes=' + index * 1024 + '-' + Math.min(data.length - 1, (index + 1) * 1024 - 1));
+  seen.length = 0;
+  const resumed = await f.downloader.download(f.base, f.dest, { threads: 1, resumeDir: tempDir });
+  assert.equal(resumed.size, data.length);
+  assert.deepEqual(fs.readFileSync(f.dest), data);
+  for (const range of finishedRanges) assert.ok(!seen.includes(range), '已完成分片不应重新请求：' + range);
+  assert.equal(fs.existsSync(tempDir), false, '成功后应清理工作目录');
+});
+
+test('legacy per-part directory is discarded instead of mis-resumed', { timeout: 8000 }, async t => {
+  const f = await fixture(t, (req, res) => serve(data, req, res));
+  const legacy = fs.mkdtempSync(path.join(f.dir, '.bili-parts-legacy-'));
+  fs.writeFileSync(path.join(legacy, '0'), data.subarray(0, 512));
+  fs.writeFileSync(path.join(legacy, '1'), Buffer.alloc(7));
+  const result = await f.downloader.download(f.base, f.dest, { threads: 2, resumeDir: legacy });
+  assert.equal(result.size, data.length);
+  assert.deepEqual(fs.readFileSync(f.dest), data);
+  assert.equal(fs.existsSync(legacy), false, '无法复用的旧分片目录应被清理');
+});
