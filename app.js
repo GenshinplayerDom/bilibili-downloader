@@ -4098,9 +4098,10 @@
     queueOrb.title = open ? '收起下载队列' : '打开下载队列';
     if (queueOrbIcon) queueOrbIcon.textContent = open ? '✕' : '📥';
     if (queueOrbBadge) {
-      var count = tasks.length;
-      queueOrbBadge.hidden = count === 0;
-      queueOrbBadge.textContent = String(count);
+      // 角标只表示「还没结束的任务数」：全部完成后不再挂一个像在等待的数字
+      var pending = tasks.filter(function (t) { return ['done', 'error', 'cancelled'].indexOf(t.status) < 0; }).length;
+      queueOrbBadge.hidden = pending === 0;
+      queueOrbBadge.textContent = String(pending);
     }
   }
   function clampQueuePanelPosition() {
@@ -6244,7 +6245,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.8.18';
+  var APP_VERSION = '1.8.19';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

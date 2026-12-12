@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.8.18-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.8.19-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.8.18**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.8.19**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -18,12 +18,12 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.8.18](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.8.18)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.8.19](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.8.19)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.8.18-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.8.18/BiliDownloader-1.8.18-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
-| [BiliDownloader-1.8.18-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.8.18/BiliDownloader-1.8.18-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
+| [BiliDownloader-1.8.19-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.8.19/BiliDownloader-1.8.19-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
+| [BiliDownloader-1.8.19-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.8.19/BiliDownloader-1.8.19-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -223,6 +223,7 @@ cd android
 
 ## 版本历史
 
+- **v1.8.19**：播放页焦点与遮挡修复——打开播放页自动聚焦页面、Esc 可退出并把焦点还给来源卡片，播放页不再盖住左侧记录 / 设置 / 队列面板；标题浮层改为贴卡片定位（上方优先、空间不足翻到下方、水平不越界），长标题判定改用同宽副本测量，滚轮与缩放时自动收起，不再逐帧重排。界面一致性：队列为空时「暂停全部 / 继续全部 / 取消全部 / 清除已完成」统一隐藏，不再露出点了没反应的按钮；右下角队列球角标改为「未结束任务数」，全部完成后自动消失。下载记录：文件已被手动删除的僵尸记录现在可以直接删掉，不再只能靠「清空历史」；文件不在本程序下载记录或不在下载目录时给出可读提示，不再把内部 IPC 报错原文（Error invoking remote method…）弹给用户。英文界面：清晰度下拉按语言整表重建，修复中英混排（如「4K 超清」与「1080P HD」同列）。
 - **v1.8.18**：新增独立播放页：点击热门推荐或 UP 主投稿卡片进入独立页面播放，顶部保留来源标签，返回后列表与滚动位置原样还原；播放器下方集中提供类型、清晰度、封装、线程与预估大小，可直接下载或进入完整下载选项。热门推荐网格末行不再留孤卡，按实际列数取整（4 列 16 张、3 列 18 张、2 列 16 张），窗口缩放后自动重排并同步「共 N 条」。卡片标题过长时鼠标悬停显示完整标题。普通视频详情卡与批量下载页新增预估大小。
 - **v1.8.17**：修复 UP 主投稿列表不完整：投稿接口改为 WBI 签名并补上 B 站新版 `dm_img` 风控参数，每页从 20 条提升到 50 条；分页显示总投稿数、当前页与每页条数，支持连续翻页查看全部投稿，并加入 1.6 秒请求间隔避免翻页触发风控。
 - **v1.8.16**：修复 UP 主页面 UI 缩放：桌面宽屏改为与番剧 / 电影一致的 1040px 宽版，1180px 以下自动预留左右操作栏安全边距，760px 以下收窄头像与卡片内边距，避免左侧记录 / 设置栏压住内容。
