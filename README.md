@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.9.0-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.9.1-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.9.0**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.9.1**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -14,16 +14,16 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 - **UP 主投稿**：按昵称、UID、`space.bilibili.com/…` 搜索，选中后按发布时间查看投稿；每页 50 条并显示总投稿数，可连续翻页看完整个主页。
 - **番剧 / 电影独立下载页**：评分、简介、地区、风格、预告花絮一目了然；支持 4K / 真彩 HDR / 60 帧、音轨、编码、封装、线程与片段。
 - **并发下载与批量入队**：设置同时下载数上限（默认 8），超限自动排队、完成后补位；番剧整季、合集、收藏夹可勾选批量下载。
-- **续传与可靠性**：按偏移直写（完成后不再整文件拼装）、分片校验、备用地址重试、跨重启续传、同名自动 `(1)(2)` 保护、下载记录可打开 / 定位 / 删除文件。
+- **续传与可靠性**：按偏移直写（完成后不再整文件拼装）、片内偏移级续传、分片校验、备用地址重试、跨重启续传（含高清合流任务）、同名自动 `(1)(2)` 保护、下载记录可打开 / 定位 / 删除文件。
 
 ## 下载与安装
 
-最新版本：**[v1.9.0](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.9.0)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.9.1](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.9.1)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.9.0-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.0/BiliDownloader-1.9.0-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
-| [BiliDownloader-1.9.0-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.0/BiliDownloader-1.9.0-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
+| [BiliDownloader-1.9.1-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.1/BiliDownloader-1.9.1-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
+| [BiliDownloader-1.9.1-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.1/BiliDownloader-1.9.1-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -223,6 +223,7 @@ cd android
 
 ## 版本历史
 
+- **v1.9.1**：桌面端续传与原环节的真实性修正——① 高清（DASH 合流）任务暂停后不再把已下载的分片一起删掉：旧代码在收尾时无条件清空临时容器，「继续下载」时又清一次，导致跨重启与同一次运行内的续传都退化成从头重下；现在暂停 / 取消保留工作文件，成功后才清理，并顺带清掉被复用的旧容器。② 续传粒度从「整片完成」细化到「片内已落盘字节」：16 线程并下时暂停往往一片都没完成，过去只能从 0 开始，现在从已落盘偏移接着请求（元数据升级到 v3，兼容旧格式）；实测暂停在 47% → 关闭应用 → 重开后点继续，从 47% 继续到完成，产物与一次下完的 md5 完全一致、可正常解码。③ 任务卡进度改为按已下载字节 / 总字节加权（音频小、视频大时不再先冲到 90% 再被拉回），并修掉一处进度重复计数导致的虚高。④ 磁盘预检不再把同一路媒体的多个镜像地址累加估算（24 MB 视频曾被放大到数倍需求、明明空间够却拒绝下载），合流系数从 2.5 收到 2.1。⑤ 启动时清理下载目录里超过 2 小时、且不属于任何待续传任务的 `.bili-parts-*` / `.bili-mux-*` 孤立临时目录，避免中断后残留占空间；2 小时内的目录一律保留。续传提示文案也不再在无可用分片时谎报「正在续传」。
 - **v1.9.0**：桌面端落盘方式重做——下载不再按分片写成 `0..n` 文件再顺序重读拼装，改为一个工作文件加按偏移写入（pwrite），完成后直接改名成目标文件。每 GB 少一次整文件读 + 写：本机 1 GB 实测完成阶段从 37 ms 降到 1–2 ms，整段耗时中位数 3.9 s → 1.7 s，机械盘按 100–150 MB/s 估算每 GB 可省 7–10 s，峰值磁盘占用也从约两倍回落到一倍。续传改为 `ranges.json` 记录已完成分片区间，恢复时只补没下完的片；旧版逐分片目录无法安全映射到偏移，会自动清理重下。「取消保留分片」的暂停 / 续传行为与文件命名、同名保护均不变。
 - **v1.8.20**：设置面板英文补全——界面模式、下载地址、代理、登录、收藏夹、下载偏好、地址缓存、网络重置、版本更新与开源信息各段的标题、按钮、说明、下拉选项与教程条目全部接入多语言，切换语言后代理状态、保存目录、并发上限、缓存条数等脚本写入的文案同步刷新。修复桌面端代理设置误判：桌面端走 loadFile 没有网页端注入的 token，原来会误进「网站端」分支，把「代理方式 / 端口」隐藏、只留一个填了也不生效的「自定义地址」框；现在桌面端正常显示模式与端口选择，自定义地址仅在选「自定义」时出现。
 - **v1.8.19**：播放页焦点与遮挡修复——打开播放页自动聚焦页面、Esc 可退出并把焦点还给来源卡片，播放页不再盖住左侧记录 / 设置 / 队列面板；标题浮层改为贴卡片定位（上方优先、空间不足翻到下方、水平不越界），长标题判定改用同宽副本测量，滚轮与缩放时自动收起，不再逐帧重排。界面一致性：队列为空时「暂停全部 / 继续全部 / 取消全部 / 清除已完成」统一隐藏，不再露出点了没反应的按钮；右下角队列球角标改为「未结束任务数」，全部完成后自动消失。下载记录：文件已被手动删除的僵尸记录现在可以直接删掉，不再只能靠「清空历史」；文件不在本程序下载记录或不在下载目录时给出可读提示，不再把内部 IPC 报错原文（Error invoking remote method…）弹给用户。英文界面：清晰度下拉按语言整表重建，修复中英混排（如「4K 超清」与「1080P HD」同列）。

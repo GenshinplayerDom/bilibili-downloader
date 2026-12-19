@@ -303,17 +303,44 @@ function diskFreeBytes(dir) {
   } catch (e) { return Infinity; }
 }
 function fmtBytes(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : (n / 1048576).toFixed(0) + 'MB'; }
-/** 估算一组媒体流的字节数（仅用于磁盘预检，探测失败不阻塞）。
- *  并发探测：多流（视频+音频+多 CDN 备选）串行探测会串起多次往返，
- *  拉开下载前的等待；并行探测显著缩短预检耗时。 */
-async function estimateUrlsBytes(urls) {
-  const results = await Promise.allSettled((urls || []).map(u =>
-    downloader.probe(u, new AbortController().signal)));
+/** 递归统计目录占用的字节数（用于日志里报「释放了多少」）。 */
+function dirBytes(dir) {
   let total = 0;
-  for (const r of results) {
-    if (r.status === 'fulfilled') total += r.value.total || 0;
-  }
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      try {
+        if (entry.isDirectory()) total += dirBytes(full);
+        else total += fs.statSync(full).size;
+      } catch (e) { }
+    }
+  } catch (e) { }
   return total;
+}
+/** 清理下载目录里遗留的临时目录（.bili-parts-* 分片工作目录 / .bili-mux-* 合流目录）。
+ *  崩溃、强杀或取消任务后这些目录会一直留在用户的下载文件夹里，单个能占满接近成品的大小；
+ *  为免误删正在用或刚暂停待续的进度，只删「不在当前续传列表里」且「超过 2 小时没改动」的目录。 */
+function cleanupTempDirs(liveDirs) {
+  const root = getDownloadDir();
+  const live = new Set();
+  for (const dir of (liveDirs || [])) {
+    try { live.add(fs.realpathSync(dir)); } catch (e) { }
+  }
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { return { removed: 0, bytes: 0 }; }
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  let removed = 0, bytes = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^\.bili-(parts|mux)-/.test(entry.name)) continue;
+    const full = path.join(root, entry.name);
+    let real, mtime;
+    try { real = fs.realpathSync(full); mtime = fs.statSync(real).mtimeMs; } catch (e) { continue; }
+    if (live.has(real) || mtime > cutoff) continue;
+    const size = dirBytes(real);
+    try { fs.rmSync(real, { recursive: true, force: true }); removed += 1; bytes += size; } catch (e) { return { removed, bytes }; }
+  }
+  if (removed) logMsg('cleanup', '清理残留临时目录 ' + removed + ' 个，释放约 ' + fmtBytes(bytes));
+  return { removed: removed, bytes: bytes };
 }
 /** 同一路媒体的多个 CDN 备选指向同一份内容：取最大值，不能累加。
  *  （主 CDN + backupUrl 通常 2~3 个，累加会把预检值放大数倍，误报「磁盘空间不足」） */
@@ -326,18 +353,23 @@ async function maxUrlBytes(urls) {
   }
   return max;
 }
-/** 下载前磁盘空间预检：分片临时目录 + 合流输出 + faststart 重写，保守按 2.5 倍媒体大小预留，
- *  避免大文件下载到中途/合并阶段才因磁盘写满失败（浪费已下载分片）。 */
+/** 下载前磁盘空间预检（直链流式下载）。
+ *  1.9 起落盘是「单个工作文件 + 完成后改名」，不再额外留一份拼装副本，实际只需要约 1 倍空间；
+ *  urls 是同一路媒体的多个 CDN 备选（镜像），必须取最大值而不是累加——累加会把预检值放大数倍，
+ *  在磁盘还剩大半空间时误报「磁盘空间不足」。留 20% 余量覆盖稀疏预占与元数据。 */
 async function precheckUrls(dir, urls) {
   const free = diskFreeBytes(dir);
   if (!Number.isFinite(free)) return;              // 无法探测则不阻断
   let est = 0;
-  try { est = await estimateUrlsBytes(urls); } catch (e) { }
-  if (est > 0 && est * 2.5 > free) {
-    throw new Error('磁盘空间不足：预计需约 ' + fmtBytes(est * 2.5) + '，当前剩余 ' + fmtBytes(free) + '。请清理空间或更换下载目录后重试。');
+  try { est = await maxUrlBytes(urls); } catch (e) { }
+  const need = est * 1.2;
+  if (est > 0 && need > free) {
+    throw new Error('磁盘空间不足：预计需约 ' + fmtBytes(need) + '，当前剩余 ' + fmtBytes(free) + '。请清理空间或更换下载目录后重试。');
   }
 }
-/** DASH 合流下载前的磁盘预检：视频取各 CDN 备选的最大值 + 音频最大值 */
+/** DASH 合流下载前的磁盘预检：视频取各 CDN 备选的最大值 + 音频最大值。
+ *  合流期间临时目录里同时存在「两路流」和「合并输出」，所以按 2 倍估（faststart 是原地重排，
+ *  不再额外多一份）。旧版按 2.5 倍且把镜像地址累加，经常在空间充足时误报不足。 */
 async function precheckDiskSpace(dir, payload) {
   const free = diskFreeBytes(dir);
   if (!Number.isFinite(free)) return;              // 无法探测则不阻断
@@ -348,8 +380,9 @@ async function precheckDiskSpace(dir, payload) {
     const [v, a] = await Promise.all([maxUrlBytes(vids), maxUrlBytes(auds)]);
     est = v + a;
   } catch (e) { }
-  if (est > 0 && est * 2.5 > free) {
-    throw new Error('磁盘空间不足：预计需约 ' + fmtBytes(est * 2.5) + '，当前剩余 ' + fmtBytes(free) + '。请清理空间或更换下载目录后重试。');
+  const need = est * 2.1;
+  if (est > 0 && need > free) {
+    throw new Error('磁盘空间不足：预计需约 ' + fmtBytes(need) + '，当前剩余 ' + fmtBytes(free) + '。请清理空间或更换下载目录后重试。');
   }
 }
 /** 直接下载（弹幕/字幕等非媒体文件）：带 UA/Referer、禁用压缩，不经分片下载器，
@@ -426,7 +459,7 @@ async function muxDownload(payload) {
   const token = payload.token;
   const control = controlFor(token);
   const dir = getDownloadDir();
-  let tmpDir, outPath, complete = false;
+  let tmpDir, outPath, complete = false, videoResume = null, audioResume = null;
   try {
     await precheckDiskSpace(dir, payload);
     outPath = security.reserveOutput(dir, payload.filename);
@@ -434,20 +467,35 @@ async function muxDownload(payload) {
     const video = path.join(tmpDir, 'video.m4s');
     const audio = path.join(tmpDir, 'audio.m4s');
     const progress = { v: 0, a: 0 };
+    const totals = { v: 0, a: 0 };          // 两路流的真实字节数，用来按「字节占比」算总进度
+    const got = { v: 0, a: 0 };             // 两路流已下载的字节数
     const videoUrls = payload.videoUrls || [payload.videoUrl];
     const audioUrls = payload.audioUrls || (payload.audioUrl ? [payload.audioUrl] : []);
+    // 旧算法把视频流和音频流各自的比例直接平均：音频只有几十兆、视频几个 G 时，
+    // 音频一下完进度条就冲到接近 90%，随后又被视频拉回来，看起来像「进度倒退」。
+    // 现在按已下载字节 / 总字节算，续传时也能从真实位置接着走。
     const report = (key, fraction, bytes, speed) => {
       progress[key] = fraction;
-      sendProgress('bili:mux-progress', { token, frac: .9 * (progress.v + progress.a) / (audioUrls.length ? 2 : 1), speed, stage: '下载中' });
+      got[key] = Number(bytes) || 0;
+      const denom = totals.v + totals.a;
+      const frac = denom > 0
+        ? .9 * Math.min((got.v + got.a) / denom, 1)
+        : .9 * (progress.v + progress.a) / (audioUrls.length ? 2 : 1);
+      sendProgress('bili:mux-progress', { token, frac, speed, stage: '下载中' });
     };
     const resumeDirs = (payload.resumeDirs && Array.isArray(payload.resumeDirs)) ? payload.resumeDirs : [];
+    // 复用的分片目录来自上一次的临时容器；成功合并后要把那个旧容器一起收掉，否则空目录会留在下载文件夹里
+    videoResume = security.assertResumeDir(resumeDirs[0] || payload.resumeDir, getDownloadDir()) || undefined;
+    audioResume = security.assertResumeDir(resumeDirs[1], getDownloadDir()) || undefined;
     const partOpts = { threads: payload.threads, control, keepPartsOnAbort: payload.persistParts === true,
       onProgress: (...args) => report('v', ...args),
+      onTotal: total => { totals.v = Number(total) || 0; },
       onTemp: td => sendProgress('bili:mux-progress', { token, tempDir: td, resKey: 'v', stage: '下载中' }) };
-    const jobs = [downloader.download(videoUrls, video, { ...partOpts, resumeDir: security.assertResumeDir(resumeDirs[0] || payload.resumeDir, getDownloadDir()) || undefined })];
+    const jobs = [downloader.download(videoUrls, video, { ...partOpts, resumeDir: videoResume })];
     if (audioUrls.length) jobs.push(downloader.download(audioUrls, audio, {
-      ...partOpts, resumeDir: security.assertResumeDir(resumeDirs[1], getDownloadDir()) || undefined,
+      ...partOpts, resumeDir: audioResume,
       onProgress: (...args) => report('a', ...args),
+      onTotal: total => { totals.a = Number(total) || 0; },
       onTemp: td => sendProgress('bili:mux-progress', { token, tempDir: td, resKey: 'a', stage: '下载中' })
     }));
     const results = await Promise.allSettled(jobs.map(job => job.catch(error => { control.cancel(); throw error; })));
@@ -501,7 +549,20 @@ async function muxDownload(payload) {
     return { ok: false, error: error.message, cancelled: error.code === 'CANCELLED' };
   } finally {
     controls.delete(token);
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+    // 暂停 / 取消且要求保留分片时，容器目录里还放着两路工作文件与 ranges.json，
+    // 一并删掉就等于把已下好的分片扔了：会话内「继续下载」和跨重启续传都会从头重下。
+    // 只有真正的成功（或调用方不要分片）才清理。
+    const keepTemp = payload.persistParts === true && (control.paused || control.cancelled);
+    if (tmpDir && !keepTemp) fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (complete) {
+      // 续传用的是上一次的容器，成功后那个容器只剩空壳，一并清掉
+      [videoResume, audioResume].forEach(dir => {
+        if (!dir) return;
+        const parent = path.dirname(dir);
+        if (parent === tmpDir || !/^\.bili-mux-/.test(path.basename(parent))) return;
+        try { fs.rmSync(parent, { recursive: true, force: true }); } catch (e) { }
+      });
+    }
     if (!complete && outPath) fs.rmSync(outPath, { force: true });
   }
 }
@@ -571,6 +632,10 @@ function registerIpc() {
     downloadDir = app.getPath('downloads');
     saveDownloadDir(downloadDir);
     return { ok: true, dir: downloadDir };
+  });
+  // 启动后由渲染进程带上「仍可续传的目录」调用，清掉崩溃 / 强退留下的残渣
+  ipcHandle('bili:cleanup-temp', function (event, liveDirs) {
+    return cleanupTempDirs(Array.isArray(liveDirs) ? liveDirs : []);
   });
   ipcHandle('bili:open-download-dir', function () {
     var dir = getDownloadDir();

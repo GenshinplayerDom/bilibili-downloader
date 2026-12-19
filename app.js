@@ -3334,7 +3334,11 @@
       return t;
     }
     setTaskStatus(t, 'running', '继续下载剩余分片…');
-    setTaskNote(t, 'warn', '已检测到未完成分片，正在续传（跨重启）');
+    // 没有可复用的分片目录时不要谎报「正在续传」——那其实是整段重下
+    var hasParts = !!(meta.kind === 'mux'
+      ? (meta.resumeDirs && (meta.resumeDirs.v || meta.resumeDirs.a))
+      : meta.resumeDir);
+    setTaskNote(t, 'warn', hasParts ? '已检测到未完成分片，正在续传（跨重启）' : '未找到可复用的分片，将从 0 重新下载');
     if (meta.kind === 'mux' && window.biliAPI && window.biliAPI.muxDownload) {
       t.resumeDirs = meta.resumeDirs || {};
       window.biliAPI.muxDownload({
@@ -3383,6 +3387,18 @@
       setTaskNote(t, 'warn', '当前环境不支持断点续传（需桌面客户端）');
     }
     return t;
+  }
+  /** 当前仍可续传的临时目录（用于启动清理时保护进度，别把待继续的任务目录当垃圾删了） */
+  function liveResumeDirs() {
+    var out = [], map = resumeLoad();
+    Object.keys(map).forEach(function (k) {
+      var m = map[k];
+      if (!m) return;
+      if (m.kind === 'mux') {
+        if (m.resumeDirs) { if (m.resumeDirs.v) out.push(m.resumeDirs.v); if (m.resumeDirs.a) out.push(m.resumeDirs.a); }
+      } else if (m.resumeDir) out.push(m.resumeDir);
+    });
+    return out;
   }
   /** 启动时恢复未完成任务（桌面端；网页 / Android 无分片续传能力） */
   function restoreResumeTasks() {
@@ -6366,7 +6382,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.9.0';
+  var APP_VERSION = '1.9.1';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6494,7 +6510,16 @@
   }
   loadPrefs();
   // v1.5：跨重启续传——启动时恢复上次未完成任务（桌面端）
-  setTimeout(restoreResumeTasks, 500);
+  setTimeout(function () {
+    restoreResumeTasks();
+    // 崩溃 / 强退会留下 .bili-parts-* / .bili-mux-* 目录，带着接近成品的大小；
+    // 启动后把「不在续传列表里」且两小时没动过的清掉
+    try {
+      if (window.biliAPI && window.biliAPI.cleanupTemp) {
+        window.biliAPI.cleanupTemp(liveResumeDirs()).catch(function () { });
+      }
+    } catch (e) { }
+  }, 500);
 
   /* ---------- 客户端：文件保存路径回传 + DASH 合并进度 ---------- */
   if (window.biliAPI && window.biliAPI.onDlPath) {

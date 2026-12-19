@@ -113,6 +113,10 @@ contextBridge.exposeInMainWorld('biliAPI', {
   openFolder: function (p) {
     return ipcRenderer.invoke('bili:open-folder', { path: p });
   },
+  /* 清理崩溃 / 强退留下的临时目录，传入仍可续传的目录白名单 */
+  cleanupTemp: function (liveDirs) {
+    return ipcRenderer.invoke('bili:cleanup-temp', Array.isArray(liveDirs) ? liveDirs : []);
+  },
   onDlPath: function (cb) {
     ipcRenderer.removeAllListeners('bili:dl-path');
     ipcRenderer.on('bili:dl-path', function (e, data) {

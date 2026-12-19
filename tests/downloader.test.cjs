@@ -172,7 +172,7 @@ test('resume relies on chunk metadata and never refetches finished ranges', { ti
   assert.ok(fs.existsSync(path.join(tempDir, 'ranges.json')), '暂停后应写入已完成分片元数据');
   assert.deepEqual(fs.readdirSync(tempDir).sort(), ['complete', 'ranges.json'], '工作目录只应有一个工作文件与区间元数据，不再逐分片落盘');
   const meta = JSON.parse(fs.readFileSync(path.join(tempDir, 'ranges.json'), 'utf8'));
-  assert.equal(meta.version, 2);
+  assert.equal(meta.version, 3);
   assert.ok(meta.done.length >= 1);
   const finishedRanges = meta.done.map(index => 'bytes=' + index * 1024 + '-' + Math.min(data.length - 1, (index + 1) * 1024 - 1));
   seen.length = 0;
@@ -192,4 +192,53 @@ test('legacy per-part directory is discarded instead of mis-resumed', { timeout:
   assert.equal(result.size, data.length);
   assert.deepEqual(fs.readFileSync(f.dest), data);
   assert.equal(fs.existsSync(legacy), false, '无法复用的旧分片目录应被清理');
+});
+
+test('resume continues inside a half-downloaded chunk instead of restarting it', { timeout: 20000 }, async t => {
+  const big = Buffer.alloc(6 * 1024 * 1024);
+  for (let i = 0; i < big.length; i++) big[i] = i % 251;
+  const chunk = 2 * 1024 * 1024;
+  const seen = [];
+  const f = await fixture(t, (req, res) => {
+    const range = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '');
+    if (!range) { res.writeHead(200, { 'Content-Length': big.length }); res.end(big); return; }
+    const start = Number(range[1]), end = Math.min(Number(range[2]), big.length - 1);
+    if (req.headers.range === 'bytes=0-0') { res.writeHead(206, { 'Content-Length': 1, 'Content-Range': `bytes 0-0/${big.length}` }); res.end(big.subarray(0, 1)); return; }
+    seen.push(start);
+    res.writeHead(206, { 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${big.length}` });
+    // 慢慢吐数据，保证暂停时这一片确实只写了一半
+    let cursor = start;
+    const pump = () => {
+      if (res.destroyed) return;
+      if (cursor > end) return res.end();
+      const piece = big.subarray(cursor, Math.min(cursor + 64 * 1024, end + 1));
+      cursor += piece.length;
+      res.write(piece);
+      setTimeout(pump, 25);
+    };
+    pump();
+    res.on('close', () => { res.destroyed = true; });
+  }, { chunkSize: chunk, connections: 1 });
+  const control = new DownloadControl();
+  let tempDir = null, stopped = false;
+  const job = f.downloader.download(f.base, f.dest, {
+    threads: 1, control, keepPartsOnAbort: true,
+    onTemp: td => { tempDir = td; },
+    onProgress: (_, bytes) => {
+      if (!stopped && bytes >= chunk * 0.55) { stopped = true; control.pause(); setTimeout(() => control.cancel(), 40); }
+    }
+  });
+  await assert.rejects(job, { code: 'CANCELLED' });
+  const meta = JSON.parse(fs.readFileSync(path.join(tempDir, 'ranges.json'), 'utf8'));
+  assert.equal(meta.version, 3);
+  assert.equal(meta.done.length, 0, '中途暂停时不应有整片完成');
+  const have = meta.partial && meta.partial[0];
+  assert.ok(have > 0 && have < chunk, '应记录片内已落盘字节，实际 ' + have);
+  assert.equal(fs.statSync(path.join(tempDir, 'complete')).size, big.length, '工作文件应按最终大小预占');
+
+  seen.length = 0;
+  const resumed = await f.downloader.download(f.base, f.dest, { threads: 1, resumeDir: tempDir });
+  assert.equal(resumed.size, big.length);
+  assert.deepEqual(fs.readFileSync(f.dest), big, '续传后文件字节必须完全一致');
+  assert.equal(seen[0], have, '续传应从已落盘的偏移继续，不应从分片起点重下');
 });
