@@ -1,10 +1,78 @@
 {
   "name": "bilibili-downloader-client",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "哔哩下载器 · 客户端一体化版（内置代理）",
   "main": "main.js",
   "author": "GenshinplayerDom",
   "license": "MIT",
+  "scripts": {
+    "start": "node scripts/start.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "check": "node scripts/check.cjs",
+    "smoke": "node scripts/smoke.cjs",
+    "assets:android": "node scripts/sync-android.cjs",
+    "dist:win": "npm run check && node scripts/prepare-win-ffmpeg.cjs x64 && electron-builder --win --publish never",
+    "pack:win": "npm run check && node scripts/prepare-win-ffmpeg.cjs x64 && electron-builder --win --dir",
+    "prepare:win": "node scripts/prepare-win-ffmpeg.cjs",
+    "build:win": "node scripts/build-win.cjs x64",
+    "build:win:32": "node scripts/build-win.cjs ia32"
+  },
+  "build": {
+    "appId": "com.dom.bilidownloader",
+    "productName": "哔哩下载器",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "server.js",
+      "preload.js",
+      "index.html",
+      "app.js",
+      "styles.css",
+      "lame.min.js",
+      "icon.ico",
+      "package.json",
+      "lib/**"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "icon": "icon.ico",
+      "artifactName": "BiliDownloader-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "哔哩下载器",
+      "artifactName": "BiliDownloader-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "BiliDownloader-${version}-${arch}-portable.${ext}"
+    },
+    "extraResources": [
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+        "to": "ffmpeg.exe"
+      },
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe.LICENSE",
+        "to": "ffmpeg.LICENSE"
+      },
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe.README",
+        "to": "ffmpeg.README"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3",
+    "playwright": "1.63.0",
+    "ffmpeg-static": "5.3.0"
+  },
   "engines": {
     "node": ">=22.12.0"
   }

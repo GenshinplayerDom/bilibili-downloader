@@ -40,6 +40,10 @@ contextBridge.exposeInMainWorld('biliAPI', {
   loginState: function () {
     return ipcRenderer.invoke('bili:login-state');
   },
+  // 绕过 10 分钟探测缓存强制校验（下载遇到 -101 或窗口重新聚焦时用）
+  loginProbe: function () {
+    return ipcRenderer.invoke('bili:login-probe');
+  },
   logout: function () {
     return ipcRenderer.invoke('bili:logout');
   },

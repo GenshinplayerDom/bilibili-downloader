@@ -10,6 +10,7 @@ const childProcess = require('child_process');
 const proxy = require('./server.js');
 const security = require('./lib/security');
 const { CookieStore } = require('./lib/cookie-store');
+const loginProbe = require('./lib/login-probe');
 const { Downloader, DownloadControl } = require('./lib/downloader');
 const { pathToFileURL } = require('url');
 const downloader = new Downloader({ cookie: () => proxy.buildCookie(), connections: 64 });
@@ -148,17 +149,21 @@ function openLoginWindow() {
         .then(function (cookies) {
           // 同名字段多域并存时，优先取主站 .bilibili.com 的最新值（passport 域可能残留旧值）
           var map = {};
+          var expMap = {};
           cookies.forEach(function (c) {
             var d = String(c.domain || '').toLowerCase();
             if (!security.matchesDomain(d.replace(/^\./, ''), 'bilibili.com')) return;
             var name = c.name;
             if (!(name in map) || (d.indexOf('bilibili.com') >= 0 && d.indexOf('passport') < 0)) {
               map[name] = c.value;
+              // expirationDate 是秒级时间戳；会话 Cookie 没有该字段，记为 0 表示「到期时间未知」
+              expMap[name] = c.expirationDate ? Math.round(c.expirationDate * 1000) : 0;
             }
           });
           if (map.SESSDATA && map.DedeUserID) {
             clearInterval(loginTimer); loginTimer = null;
-            saveLoginCookies(map);
+            // 记下 SESSDATA 的到期时间：之后本地时间一过就直接判过期，不必联网探测
+            saveLoginCookies(map, expMap.SESSDATA || 0);
             const success = loginResolve;
             loginResolve = null;
             if (success) success({ ok: true, uid: map.DedeUserID });
@@ -178,15 +183,47 @@ function openLoginWindow() {
 function safeName(name) { return security.safeName(name); }
 // 登录态有效性探测：nav 明确返回 isLogin:false 才判定过期，网络失败一律沿用本地判断，
 // 避免断网时把有效登录误判成过期。结果缓存 10 分钟，避免每次刷新都打一次接口。
-let loginProbeCache = { at: 0, logged: false, uid: '', ttl: 0 };
-function resetLoginProbe() { loginProbeCache = { at: 0, logged: false, uid: '', ttl: 0 }; }
-async function loginStateWithProbe() {
+let loginProbeCache = { at: 0, logged: false, uid: '', ttl: 0, verified: true };
+function resetLoginProbe() { loginProbeCache = { at: 0, logged: false, uid: '', ttl: 0, verified: true }; }
+
+/* SESSDATA 的到期时间（登录时从 Chromium Cookie 库取得，B 站默认 180 天）。
+   它的作用有两个：① 本地时间一过就直接判过期，不依赖网络；
+   ② 临近到期时界面能提前提醒，而不是等某天下载突然只有 480P 才发现登录没了。 */
+let loginMeta = { sessdataExp: 0 };
+function loginMetaFile() { return path.join(app.getPath('userData'), 'login_meta.json'); }
+function loadLoginMeta() {
+  try {
+    const j = JSON.parse(fs.readFileSync(loginMetaFile(), 'utf8'));
+    loginMeta = { sessdataExp: Math.max(0, Number(j && j.sessdataExp) || 0) };
+  } catch (_) { loginMeta = { sessdataExp: 0 }; }
+  return loginMeta;
+}
+function saveLoginMeta(sessdataExp) {
+  loginMeta = { sessdataExp: Math.max(0, Number(sessdataExp) || 0) };
+  try {
+    if (!loginMeta.sessdataExp) { fs.rmSync(loginMetaFile(), { force: true }); return; }
+    const file = loginMetaFile();
+    const temp = file + '.tmp';
+    fs.writeFileSync(temp, JSON.stringify(loginMeta), { mode: 0o600 });
+    fs.renameSync(temp, file);
+  } catch (_) { /* 元数据写失败不影响登录本身 */ }
+}
+function clearLoginMeta() { loginMeta = { sessdataExp: 0 }; try { fs.rmSync(loginMetaFile(), { force: true }); } catch (_) { } }
+
+async function loginStateWithProbe(force) {
   const info = proxy.getUserLoginInfo();
   if (!info.logged) return info;
-  const hit = loginProbeCache;
-  if (hit.at && hit.uid === info.uid && Date.now() - hit.at < (hit.ttl || 600e3)) {
-    return Object.assign({}, info, { expired: !hit.logged });
+  const now = Date.now();
+  const exp = (loginMeta && loginMeta.sessdataExp) || 0;
+  // 本地到期时间已过：直接算过期。断网时也能正确显示，不会把失效登录当成有效。
+  if (loginProbe.expiredByClock(exp, now)) {
+    loginProbeCache = loginProbe.nextCache(loginProbeCache, info.uid, 'expired', now);
+    return loginProbe.toState(info, loginProbeCache, exp, now);
   }
+  if (!force && loginProbe.cacheFresh(loginProbeCache, info.uid, now)) {
+    return loginProbe.toState(info, loginProbeCache, exp, now);
+  }
+  let outcome = 'error';
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 3000);
@@ -197,20 +234,19 @@ async function loginStateWithProbe() {
       json = await res.json();
     } finally { clearTimeout(timer); }
     // code -101 = 账号未登录（Cookie 失效），0 + isLogin:false = 匿名态；这两种才算过期
-    if (json && ((json.code === 0 && json.data && json.data.isLogin === false) || json.code === -101)) {
-      loginProbeCache = { at: Date.now(), logged: false, uid: info.uid, ttl: 600e3 };
-      return Object.assign({}, info, { expired: true });
-    }
-    if (json && json.code === 0) loginProbeCache = { at: Date.now(), logged: true, uid: info.uid, ttl: 600e3 };
+    if (json && ((json.code === 0 && json.data && json.data.isLogin === false) || json.code === -101)) outcome = 'expired';
+    else if (json && json.code === 0 && json.data && json.data.isLogin === true) outcome = 'ok';
+    else outcome = 'error';   // 其它响应（风控 -352 / 代理错误体）不能当成「已登录」的证据
   } catch (e) {
-    // 网络异常：不改变本地判断，但短时不要反复探测（否则离线时每次刷新都卡 3 秒）
-    loginProbeCache = { at: Date.now(), logged: true, uid: info.uid, ttl: 60e3 };
+    outcome = 'error';
   }
-  return Object.assign({}, info, { expired: !loginProbeCache.logged });
+  loginProbeCache = loginProbe.nextCache(loginProbeCache, info.uid, outcome, now);
+  return loginProbe.toState(info, loginProbeCache, exp, now);
 }
-function saveLoginCookies(map) { proxy.setUserCookies(map); resetLoginProbe(); }
+function saveLoginCookies(map, sessdataExp) { proxy.setUserCookies(map); saveLoginMeta(sessdataExp); resetLoginProbe(); }
 function restoreLoginCookies() {
   cookieStore = new CookieStore(app.getPath('userData'), safeStorage);
+  loadLoginMeta();
   const saved = cookieStore.load();
   // Cookie 一旦变化（登录窗扫码、网页端粘贴、退出），登录探测缓存立即作废，
   // 否则同一账号重新登录后可能继续显示 10 分钟前的「已过期」
@@ -586,13 +622,19 @@ function registerIpc() {
     return openLoginWindow();
   });
   ipcHandle('bili:login-state', function () {
-    return loginStateWithProbe();
+    return loginStateWithProbe(false);
+  });
+  // 强制重新探测：下载/解析遇到 -101 时前端会立即调一次，让徽章马上变成「登录过期」
+  ipcHandle('bili:login-probe', function () {
+    return loginStateWithProbe(true);
   });
   ipcHandle('bili:logout', async function () {
     await session.defaultSession.clearStorageData({ storages: ['cookies'] });
     proxy.setUserCookies({});
     // 统一走 CookieStore.clear()：密文、无密钥环时的明文、以及旧版遗留文件都要清掉
     cookieStore.clear();
+    clearLoginMeta();
+    resetLoginProbe();
     return { ok: true };
   });
   ipcHandle('bili:restart-proxy', function () {

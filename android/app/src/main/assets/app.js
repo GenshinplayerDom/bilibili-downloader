@@ -687,6 +687,11 @@
     if (code === 87007 || /充电|upower/i.test(msg)) {
       return '该视频为「充电专属」内容：需要先为该 UP 主充电，并确保当前登录账号具备观看权限后再下载';
     }
+    if (code === -101) {
+      // Cookie 失效：立即让徽章与设置页变成「登录过期」，别只丢一句原始错误码
+      markLoginExpired();
+      return '登录已过期（Cookie 失效），请到「设置 → 登录哔哩哔哩」重新扫码后再试';
+    }
     if (code === -10403) return '该内容在当前地区不可用（地区限制），请更换网络环境后重试';
     if (code === -352 || code === -799) return 'B 站短时间请求过多，已触发风控；请等待 1~2 分钟后再翻页';
     if (code === -404 || code === 62002) return '该内容不存在或已被下架/删除';
@@ -4447,7 +4452,9 @@
         } else if (entry.usedCodec && encPref !== 'auto' && entry.usedCodec !== encPref) {
           codecTip = '（所选编码不可用，已使用 ' + ({ h264: 'H.264', h265: 'H.265', av1: 'AV1' }[entry.usedCodec] || entry.usedCodec) + '）';
         }
-        setTaskNote(task, 'warn', '高清（DASH）' + entry.qualityName + (entry.quality < qn ? '，当前账号该清晰度受限' : '') + codecTip + (clip ? '，片段 ' + clipInput.value : ''));
+        setTaskNote(task, 'warn', '高清（DASH）' + entry.qualityName +
+          (entry.quality < qn ? (loginExpiredHint() ? '，登录已过期（Cookie 失效），已按未登录环境降级' : '，当前账号该清晰度受限') : '') +
+          codecTip + (clip ? '，片段 ' + clipInput.value : ''));
         setTaskStatus(task, 'running', '高清下载中（' + threads + ' 线程，视频流 + 音频流）…');
         task.token = 'mux' + task.id;
         // 多线程并发下载视频流 + 音频流（主进程分段），支持中途取消
@@ -4526,7 +4533,8 @@
       durlPromise = fetchPlayurl(16, qn, current).then(function (data) {
         if (task.cancelled) throw new Error('已取消');
         if (data && data.quality && qn && data.quality < qn) {
-          setTaskNote(task, 'warn', '当前账号该清晰度受限（未登录或非会员），B 站实际返回 ' + qnName(data.quality) + '，已自动降级');
+          setTaskNote(task, 'warn', (loginExpiredHint() || '当前账号该清晰度受限（未登录或非会员）') +
+            '，B 站实际返回 ' + qnName(data.quality) + '，已自动降级');
         }
         if (data.durl && data.durl.length) return data;
         // 降级 fnval=1 兼容格式
@@ -4565,7 +4573,7 @@
       if (task.cancelled) throw new Error('已取消');
       var gotName = entry.qualityName;
       var got = entry.quality || 0;
-      setTaskNote(task, 'warn', '服务端实际返回：' + gotName + (got < qn ? '（未登录环境清晰度受限）' : '') + (entry.degraded ? '（已自动切换兼容格式）' : ''));
+      setTaskNote(task, 'warn', '服务端实际返回：' + gotName + (got < qn ? (loginExpiredHint() ? '（登录已过期，已降级）' : '（未登录环境清晰度受限）') : '') + (entry.degraded ? '（已自动切换兼容格式）' : ''));
       var page2 = current.pages && current.pages[current.pageIndex];
       var part = task._part != null ? task._part : (page2 && current.pages.length > 1 ? ' [P' + page2.page + ']' : '');
       var filename = safeName(current.title) + part + '_' + gotName + '.mp4';
@@ -4891,6 +4899,12 @@
   var loginLogged = false; // 已登录标志（uid 可能为空时的兜底指纹）
 
   var lastLoginInfo = null;
+  // 登录 Cookie 还在、但已被判定失效：降级原因要说清是「登录过期」，而不是笼统的「未登录或非会员」
+  function loginExpiredHint() {
+    return (lastLoginInfo && lastLoginInfo.logged && lastLoginInfo.expired)
+      ? '登录已过期（Cookie 失效），已按未登录环境处理，请到设置重新登录'
+      : '';
+  }
   function renderLoginState(info) {
     lastLoginInfo = info || {};
     var logged = !!(info && info.logged);
@@ -4909,11 +4923,20 @@
       }
     }
     currentUid = uid;
+    // SESSDATA 到期时间：临近 7 天提前提醒，避免某天下载突然只剩 480P 才发现登录没了
+    var expiresAt = info && info.expiresAt ? Number(info.expiresAt) : 0;
+    var daysLeft = expiresAt ? Math.ceil((expiresAt - Date.now()) / 86400e3) : 0;
+    var expiring = logged && !expired && daysLeft > 0 && daysLeft <= 7;
     if (loginStateEl) {
       loginStateEl.textContent = expired
         ? T('loginExpired', info.uid || '')
+        : expiring ? T('loginExpiring', daysLeft, info.uid || '')
         : logged ? T('loginOn', info.uid || '') : T('loginOff');
       loginStateEl.className = 'login-state' + (logged && !expired ? ' logged' : '');
+      // 探测失败（离线）时不谎称「已验证」：悬停给出真实说明
+      loginStateEl.title = (logged && !expired && info && info.verified === false)
+        ? '上次登录态校验未能连接 B 站，显示的是本地缓存的判断'
+        : '';
     }
     if (loginBadge) {
       loginBadge.textContent = expired ? T('badgeExpired') : logged ? T('badgeOn') : T('badgeOff');
@@ -4924,10 +4947,19 @@
     if (cookieRow && !window.biliAPI) cookieRow.hidden = false;
   }
 
-  function refreshLoginState() {
+  var lastForcedProbeAt = 0;
+  // 遇到 -101 时调用：同一分钟内只强制探测一次，避免翻页/批量下载时打一串请求
+  function markLoginExpired() {
+    if (Date.now() - lastForcedProbeAt < 60e3) return;
+    lastForcedProbeAt = Date.now();
+    refreshLoginState(true);
+  }
+
+  function refreshLoginState(force) {
     var q;
-    if (window.biliAPI && window.biliAPI.loginState) {
-      q = window.biliAPI.loginState().catch(function () { return null; });
+    if (window.biliAPI && (window.biliAPI.loginProbe || window.biliAPI.loginState)) {
+      var call = force && window.biliAPI.loginProbe ? window.biliAPI.loginProbe : window.biliAPI.loginState;
+      q = call.call(window.biliAPI).catch(function () { return null; });
     } else {
       q = fetch(proxyBase() + '/login-cookies', { credentials: 'omit' })
         .then(function (r) { return r.json(); })
@@ -5382,7 +5414,7 @@
       ossNote: '本项目基于 MIT 协议开源，可自由使用、修改与分发，请保留署名「GenshinplayerDom」并遵循协议条款。点击上方仓库地址可在浏览器中打开 GitHub 源码页。',
       supportNote: '本软件完全免费开源。如果您觉得好用，可以请作者喝杯奶茶，您的支持便是我最大的动力 ❤', supportBtn: '❤ 支持作者',
       updateNote: '启动时自动检查 GitHub Releases 新版本；有新版本时会提示前往下载。',
-      loginExpired: '登录已过期（UID %s），请重新登录', loginOn: '已登录（UID %s）', loginOff: '未登录',
+      loginExpired: '登录已过期（UID %s），请重新登录', loginExpiring: '登录将于 %s 天后过期（UID %s），建议重新登录', loginOn: '已登录（UID %s）', loginOff: '未登录',
       badgeExpired: '登录过期', badgeOn: '已登录', badgeOff: '未登录',
       qnLabels: { '116': '1080P60', '80': '1080P 高清', '64': '720P 高清', '32': '480P', '16': '360P', '6': '240P' },
       encLabels: { auto: '自动（兼容优先 · 推荐）', h264: 'H.264（最兼容）', h265: 'H.265（高压缩）', av1: 'AV1（最高压缩）' },
@@ -5440,7 +5472,7 @@
       ossNote: 'MIT licensed — free to use, modify and redistribute; keep the \'GenshinplayerDom\' credit and follow the license. Click the repository link above to open it on GitHub.',
       supportNote: 'This app is free and open source. If you find it useful, you can buy the author a coffee ❤', supportBtn: '❤ Support author',
       updateNote: 'Checks GitHub Releases on startup and tells you when a new version is available.',
-      loginExpired: 'Session expired (UID %s), please sign in again', loginOn: 'Signed in (UID %s)', loginOff: 'Not signed in',
+      loginExpired: 'Session expired (UID %s), please sign in again', loginExpiring: 'Session expires in %s days (UID %s), please sign in again', loginOn: 'Signed in (UID %s)', loginOff: 'Not signed in',
       badgeExpired: 'Expired', badgeOn: 'Signed in', badgeOff: 'Guest',
       qnLabels: { '116': '1080P60', '80': '1080P HD', '64': '720P HD', '32': '480P', '16': '360P', '6': '240P' },
       encLabels: { auto: 'Auto (Compatible)', h264: 'H.264', h265: 'H.265', av1: 'AV1' },
@@ -6382,7 +6414,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.9.1';
+  var APP_VERSION = '1.9.2';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6756,6 +6788,14 @@
   if (IS_ANDROID) { var optThreadRow = $('opt-thread'); if (optThreadRow) optThreadRow.hidden = true; }   // Android 原生流式下载，线程数选项不适用
   checkProxy();
   refreshLoginState();
+  // 长时间挂着不关时，登录态不能只在启动那一刻判断：每 15 分钟复查一次（主进程有 10 分钟缓存，
+  // 实际请求很稀疏），窗口重新聚焦时也补一次，避免「界面显示已登录、下载却只有 480P」。
+  setInterval(function () { refreshLoginState(); }, 15 * 60e3);
+  window.addEventListener('focus', function () {
+    if (Date.now() - lastForcedProbeAt < 5 * 60e3) return;
+    lastForcedProbeAt = Date.now();
+    refreshLoginState();
+  });
   updateDlCacheCount();
   refreshDlDir();
 
