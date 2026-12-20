@@ -17,5 +17,5 @@ build-cache/
 
 # 本地产物 / 截图，不入库
 dist-local/
-screenshots/
+/screenshots/
 *.apk
