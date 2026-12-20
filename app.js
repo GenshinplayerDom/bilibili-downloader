@@ -6417,7 +6417,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.9.4';
+  var APP_VERSION = '1.9.5';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -7965,14 +7965,31 @@
   /* ---------- 番剧 / 电影推荐：进频道就给一批，每次启动换一批 ---------- */
   var pgcDiscoverState = { kind: '', items: [], loading: false, updatedAt: 0, poolSize: 0 };
   var PGC_DISCOVER_COUNT = 12;
+  var PGC_POOL_MAX = 90;  // 一池 90 部：够换七批，再靠「整池推完只排除上一批」兜底
   function pgcSeenKey(kind) { return 'bili_pgc_seen_' + (kind === 'movie' ? 'movie' : 'bangumi'); }
+  // 「1341.8万追番」这种热度串转成数字，用来给同分作品排序
+  function pgcHeatValue(str) {
+    var m = String(str || '').match(/([\d.]+)\s*(亿|万)?/);
+    if (!m) return 0;
+    var n = Number(m[1]) || 0;
+    if (m[2] === '亿') n *= 1e8;
+    else if (m[2] === '万') n *= 1e4;
+    return n;
+  }
+  function pgcIndexUrl(kind, page) {
+    var seasonType = kind === 'movie' ? 2 : 1;
+    return 'https://api.bilibili.com/pgc/season/index/result?st=1&order=3&season_type=' + seasonType +
+      '&page=' + page + '&season_version=-1&spoken_language_type=-1&area=-1&is_finish=-1&copyright=-1' +
+      '&season_status=-1&season_month=-1&year=-1&style_id=-1&sort=0&page_size=25&type=1';
+  }
   function fetchPgcPool(kind) {
     var seasonType = kind === 'movie' ? 2 : 1;
-    var url = 'https://api.bilibili.com/pgc/web/rank/list?day=3&season_type=' + seasonType;
-    return hotTimeout(apiPgc(url), 14000).then(function (data) {
+    var rankUrl = 'https://api.bilibili.com/pgc/web/rank/list?day=3&season_type=' + seasonType;
+    // 三日榜只有 48 部电影（按 7 分筛完 36 部），换三批就转完一圈；
+    // 番剧索引库里还有几千部，并 3 页热度榜进来，池子能撑到几十批。
+    var rankReq = hotTimeout(apiPgc(rankUrl), 14000).then(function (data) {
       var list = (data && Array.isArray(data.list)) ? data.list : [];
-      if (!list.length) throw new Error('榜单没有返回内容');
-      var pool = list.map(function (r) {
+      return list.map(function (r) {
         var score = String(r.rating || '').replace(/[^0-9.]/g, '');
         return {
           season_id: r.season_id,
@@ -7985,15 +8002,48 @@
           _score: Number(score) || 0,
           _views: Number((r.stat || {}).view) || 0
         };
-      }).filter(function (x) { return x.season_id && x.title; });
-      if (!pool.length) throw new Error('榜单没有可用的' + pgcSearchKindLabel(kind));
-      // 先按评分和播放量排一遍，只在前 60 部里抽：随机换批，但不会把 6 分的塞进推荐位
-      pool.sort(function (a, b) { return (b._score - a._score) || (b._views - a._views); });
+      });
+    }).catch(function () { return []; });
+    var indexReq = Promise.all([1, 2, 3].map(function (page) {
+      return hotTimeout(apiGet(pgcIndexUrl(kind, page), { preferProxy: true }), 14000).then(function (data) {
+        var list = (data && Array.isArray(data.list)) ? data.list : [];
+        return list.map(function (r) {
+          var score = String(r.score || r.rating || '').replace(/[^0-9.]/g, '');
+          return {
+            season_id: r.season_id,
+            title: cleanSearchTitle(r.title || ''),
+            cover: fixCover(r.cover || ''),
+            media_score: { score: score },
+            index_show: r.index_show || '',
+            styles: [],
+            desc: '',
+            _score: Number(score) || 0,
+            _views: pgcHeatValue(r.order)
+          };
+        });
+      }).catch(function () { return []; });
+    })).then(function (pages) {
+      return pages.reduce(function (all, one) { return all.concat(one); }, []);
+    });
+    return Promise.all([rankReq, indexReq]).then(function (res) {
+      var byId = {};
+      var all = [];
+      res[0].concat(res[1]).forEach(function (x) {
+        if (!x || !x.season_id || !x.title) return;
+        var id = String(x.season_id);
+        if (!byId[id]) { byId[id] = x; all.push(x); return; }
+        // 同一部同时在榜和索引里出现时，保留信息更全的那条（榜带播放量、索引带热度）
+        if (!byId[id]._views && x._views) byId[id]._views = x._views;
+        if (!byId[id]._score && x._score) { byId[id]._score = x._score; byId[id].media_score = x.media_score; }
+      });
+      if (!all.length) throw new Error('榜单和索引都没有返回内容');
+      // 先按评分和热度排一遍：随机换批，但不会把 6 分的塞进推荐位
+      all.sort(function (a, b) { return (b._score - a._score) || (b._views - a._views); });
       // 榜单尾部混着 2.x 分的片子，直接推荐等于砸招牌：先卡 7.0，数量不够再退回 6.0
-      var good = pool.filter(function (x) { return x._score >= 7; });
-      if (good.length < PGC_DISCOVER_COUNT) good = pool.filter(function (x) { return x._score >= 6; });
-      if (good.length < PGC_DISCOVER_COUNT) good = pool;
-      return good.slice(0, 60);
+      var good = all.filter(function (x) { return x._score >= 7; });
+      if (good.length < PGC_DISCOVER_COUNT) good = all.filter(function (x) { return x._score >= 6; });
+      if (good.length < PGC_DISCOVER_COUNT) good = all;
+      return good.slice(0, PGC_POOL_MAX);
     });
   }
   // 排除最近推荐过的，随机取 12 部；整池都推过就清空历史重新来一轮
@@ -8075,20 +8125,39 @@
   var upDiscoverState = { items: [], poolSize: 0, loading: false, updatedAt: 0 };
   var UP_SEEN_KEY = 'bili_up_seen';
   var UP_DISCOVER_COUNT = 12;
+  function upCollectOwners(list, map) {
+    (list || []).forEach(function (v) {
+      var o = v && v.owner;
+      if (!o || !o.mid) return;
+      var id = String(o.mid);
+      if (!map[id]) map[id] = { mid: o.mid, name: cleanSearchTitle(o.name || ''), face: fixCover(o.face || ''), videos: 0, play: 0 };
+      map[id].videos += 1;
+      map[id].play += Number((v.stat || {}).view) || 0;
+    });
+  }
   function fetchUpPool() {
-    return hotTimeout(apiGet('https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all', { preferProxy: true }), 14000).then(function (data) {
-      var list = (data && Array.isArray(data.list)) ? data.list : [];
+    // 主用站内排行榜（作者信息全）；排行榜偶发 412 时退回热门榜前几页的作者，别让推荐整块空掉
+    var rankingReq = hotTimeout(apiGet('https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all', { preferProxy: true }), 14000)
+      .then(function (data) { return (data && Array.isArray(data.list)) ? data.list : []; })
+      .catch(function () { return []; });
+    return rankingReq.then(function (rankList) {
       var map = {};
-      list.forEach(function (v) {
-        var o = v && v.owner;
-        if (!o || !o.mid) return;
-        var id = String(o.mid);
-        if (!map[id]) map[id] = { mid: o.mid, name: cleanSearchTitle(o.name || ''), face: fixCover(o.face || ''), videos: 0, play: 0 };
-        map[id].videos += 1;
-        map[id].play += Number((v.stat || {}).view) || 0;
+      upCollectOwners(rankList, map);
+      var pool = Object.keys(map).map(function (k) { return map[k]; });
+      if (pool.length >= 20) return pool;
+      var pages = [1, 2, 3].map(function (pn) {
+        return hotTimeout(apiGet('https://api.bilibili.com/x/web-interface/popular?ps=20&pn=' + pn, { preferProxy: true }), 14000)
+          .then(function (data) { return (data && Array.isArray(data.list)) ? data.list : []; })
+          .catch(function () { return []; });
       });
-      var pool = Object.keys(map).map(function (k) { return map[k]; }).filter(function (u) { return u.mid && u.name; });
-      if (!pool.length) throw new Error('榜单没有可用的 UP 主');
+      return Promise.all(pages).then(function (lists) {
+        lists.forEach(function (one) { upCollectOwners(one, map); });
+        var merged = Object.keys(map).map(function (k) { return map[k]; }).filter(function (u) { return u.mid && u.name; });
+        if (!merged.length) throw new Error('没有拿到可用的 UP 主');
+        return merged;
+      });
+    }).then(function (pool) {
+      if (!pool.length) throw new Error('没有拿到可用的 UP 主');
       // 只在前 60 位里抽：能换批，但不会把冷门号塞进推荐位
       pool.sort(function (a, b) { return b.play - a.play; });
       return pool.slice(0, 60);
