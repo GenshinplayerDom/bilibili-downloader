@@ -14,3 +14,8 @@ android/local.properties
 build-cache/
 *.exe
 *.zip
+
+# 本地产物 / 截图，不入库
+dist-local/
+screenshots/
+*.apk

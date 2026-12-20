@@ -119,6 +119,7 @@
   var pgcSearchHint = $('pgc-search-hint');
   var pgcSearchStatus = $('pgc-search-status');
   var pgcQuick = $('pgc-quick');
+  var pgcResultsTitle = $('pgc-results-title');
   var pgcResultsSub = $('pgc-results-sub');
   var pgcResultsCount = $('pgc-results-count');
   var pgcResultGrid = $('pgc-result-grid');
@@ -129,6 +130,7 @@
   var pgcPagePrev = $('pgc-page-prev');
   var pgcPageNext = $('pgc-page-next');
   var pgcPageInfo = $('pgc-page-info');
+  var pgcDiscoverRefresh = $('pgc-discover-refresh');
   var upSearchPage = $('up-search-page');
   var upSearchInput = $('up-search-input');
   var upSearchBtn = $('up-search-btn');
@@ -6414,7 +6416,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.9.2';
+  var APP_VERSION = '1.9.3';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6846,6 +6848,7 @@
     renderPgcQuick(kind);
   }
   function clearPgcSearchResults() {
+    if (pgcResultsTitle) pgcResultsTitle.textContent = '搜索结果';
     if (pgcResultGrid) pgcResultGrid.innerHTML = '';
     if (pgcResultsCount) pgcResultsCount.textContent = '';
     if (pgcSearchPager) pgcSearchPager.hidden = true;
@@ -7257,17 +7260,86 @@
     if (inputEl) inputEl.value = item.bvid.indexOf('av') === 0 ? item.bvid : ('https://www.bilibili.com/video/' + item.bvid);
     if (typeof startParse === 'function') startParse(item.bvid);
   }
-  function fetchHotList(page) {
-    var popularUrl = 'https://api.bilibili.com/x/web-interface/popular?ps=20&pn=' + page;
-    return hotTimeout(apiGet(popularUrl, { preferProxy: true }), 14000).then(function (data) {
-      if (!data || !Array.isArray(data.list) || !data.list.length) throw new Error('热门接口没有返回视频');
-      return { list: data.list, source: 'popular' };
+  /* ---------- 每次启动换一批：已展示过的 id 记在 localStorage，用来排除 ---------- */
+  var SEEN_MAX = 80;
+  function loadSeen(key) {
+    try {
+      var arr = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(arr) ? arr.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveSeen(key, ids) {
+    try {
+      var next = [];
+      var seen = {};
+      (ids || []).forEach(function (id) {
+        if (!id || seen[id]) return;
+        seen[id] = 1; next.push(id);
+      });
+      localStorage.setItem(key, JSON.stringify(next.slice(0, SEEN_MAX)));
+    } catch (e) { }
+  }
+  // Fisher–Yates：热门页用随机抽两页，番剧推荐用随机取样，都需要它
+  function shuffleInPlace(arr) {
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  var HOT_SEEN_KEY = 'bili_hot_seen';
+  var HOT_PAGE_MAX = 15;  // popular 实测 pn=15 仍返回 20 条，池子约 300 条
+  function pickHotPages() {
+    // 每次启动 / 每次刷新都随机挑两页：只取第 1 页是所有「每次都一样」的根源
+    var a = 1 + Math.floor(Math.random() * HOT_PAGE_MAX);
+    var b = 1 + Math.floor(Math.random() * HOT_PAGE_MAX);
+    if (b === a) b = (a % HOT_PAGE_MAX) + 1;
+    return [a, b];
+  }
+  function fetchHotList(seenMap) {
+    // 逐个页取，直到「没见过的」凑够一屏：
+    // 热门榜是实时榜，新视频插到前面会把老视频整页往后挤，同一个视频在不同时刻
+    // 会出现在不同 pn 上。只看合并去重（旧实现的写法）就会撞上大量已展示内容，
+    // 所以这里以「相对已展示历史的增量」为停止条件。
+    seenMap = seenMap || {};
+    var pool = [];
+    for (var i = 1; i <= HOT_PAGE_MAX; i++) pool.push(i);
+    shuffleInPlace(pool);
+    var queue = pool.slice(0, 6);
+    var pages = [];
+    var merged = [];
+    var seen = {};
+    var fresh = 0;
+    function take(list) {
+      list.forEach(function (it) {
+        var id = it && (it.bvid || (it.aid ? 'av' + it.aid : ''));
+        if (!id || seen[id]) return;
+        seen[id] = 1;
+        merged.push(it);
+        if (!seenMap[id]) fresh++;
+      });
+    }
+    function step() {
+      if (!queue.length || fresh >= 22) return Promise.resolve();
+      var pn = queue.shift();
+      return hotTimeout(apiGet('https://api.bilibili.com/x/web-interface/popular?ps=20&pn=' + pn, { preferProxy: true }), 14000)
+        .then(function (data) {
+          var list = (data && Array.isArray(data.list)) ? data.list : [];
+          if (!list.length) return;
+          pages.push(pn);
+          take(list);
+        })
+        .catch(function () { /* 这一页失败就换下一页 */ })
+        .then(step);
+    }
+    return step().then(function () {
+      if (!merged.length) throw new Error('热门接口没有返回视频');
+      return { list: merged, pages: pages, source: 'popular' };
     }).catch(function (firstError) {
       return hotTimeout(apiGet('https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all', { preferProxy: true }), 14000).then(function (data) {
         if (!data || !Array.isArray(data.list) || !data.list.length) throw new Error('排行榜接口没有返回视频');
-        // 排行榜只有一个固定榜单；刷新时轮换展示顺序，保证每次点击刷新都有可见变化。
-        var shift = ((page - 1) * 4) % data.list.length;
-        return { list: data.list.slice(shift).concat(data.list.slice(0, shift)), source: 'ranking' };
+        return { list: data.list, pages: [], source: 'ranking' };
       }).catch(function () {
         throw firstError || new Error('热门推荐加载失败');
       });
@@ -7277,24 +7349,47 @@
     opts = opts || {};
     if (popularState.loading) return Promise.resolve();
     if (!opts.force && popularState.loaded && Date.now() - popularState.updatedAt < 5 * 60 * 1000) return Promise.resolve();
-    var nextPage = opts.next ? (popularState.page % 3) + 1 : (popularState.page || 1);
     popularState.loading = true;
     if (hotRefresh) { hotRefresh.disabled = true; hotRefresh.classList.add('loading'); }
     if (hotRefreshText) hotRefreshText.textContent = '刷新中…';
     setHotStatus('loading', '正在获取热门推荐…');
     if (!popularState.loaded && hotEmpty) hotEmpty.hidden = true;
-    return fetchHotList(nextPage).then(function (result) {
-      var items = result.list.slice(0, 20).map(normalizeHotItem);
+    var seenIds = loadSeen(HOT_SEEN_KEY);
+    var seenMap = {};
+    seenIds.forEach(function (id) { seenMap[id] = 1; });
+    return fetchHotList(seenMap).then(function (result) {
+      var relevant = result.list.filter(function (it) { return it && (it.bvid || it.aid); });
+      var fresh = [];
+      var repeat = [];
+      relevant.forEach(function (it) {
+        var id = it.bvid || ('av' + it.aid);
+        if (seenMap[id]) repeat.push(it); else fresh.push(it);
+      });
+      // 新内容优先；不够 20 条才回填见过的，避免第一屏空一半
+      var picked = fresh.slice(0, 20);
+      if (picked.length < 20) {
+        shuffleInPlace(repeat);
+        picked = picked.concat(repeat.slice(0, 20 - picked.length));
+      }
+      var items = picked.map(normalizeHotItem);
       popularState.items = items;
-      popularState.page = nextPage;
       popularState.loaded = true;
       popularState.updatedAt = Date.now();
       popularState.error = '';
+      // 只记本次真正展示的新内容，老条目留在历史里继续被排除
+      saveSeen(HOT_SEEN_KEY, picked.map(function (it) { return it.bvid || ('av' + it.aid); }).concat(seenIds));
       renderHotCards(items);
       if (hotEmpty) hotEmpty.hidden = items.length > 0;
       updateHotCountLabel();
-      setHotStatus('ok', result.source === 'ranking' ? '已更新 · 来自站内排行榜' : ('已更新 · 热门榜第 ' + nextPage + ' 页'));
-      if (opts.manual) showToast('✅ 热门推荐已刷新', 'ok');
+      var freshShown = picked.filter(function (it) {
+        var id = it.bvid || ('av' + it.aid);
+        return !seenMap[id];
+      }).length;
+      var where = result.source === 'ranking'
+        ? '站内排行榜'
+        : ('热门榜第 ' + (result.pages.length ? result.pages.join(' / ') : '—') + ' 页');
+      setHotStatus('ok', '已更新 · ' + where + (freshShown ? (' · 新内容 ' + freshShown + ' 条') : ' · 本批没换出新内容'));
+      if (opts.manual) showToast('✅ 热门推荐已换一批', 'ok');
     }).catch(function (error) {
       popularState.error = (error && error.message) || '加载失败';
       if (!popularState.items.length) {
@@ -7314,7 +7409,7 @@
   }
   if (hotRefresh) {
     hotRefresh.addEventListener('click', function () {
-      loadPopular({ force: true, next: true, manual: true });
+      loadPopular({ force: true, manual: true });
     });
   }
 
@@ -7710,6 +7805,8 @@
       if (pgcSearchClear) pgcSearchClear.hidden = true;
       if (pgcResultsSub) pgcResultsSub.textContent = mode === 'movie' ? '输入关键词开始搜索，或直接粘贴电影链接。' : '输入关键词开始搜索，或直接粘贴番剧链接。';
       clearPgcSearchResults();
+      // 默认给一批「每次启动都不一样」的推荐，不用先想关键词
+      loadPgcDiscover(mode);
     }
   }
   function updatePgcSearchPager() {
@@ -7779,6 +7876,101 @@
     });
     if (!pgcResultGrid.children.length && pgcSearchEmpty) pgcSearchEmpty.hidden = false;
   }
+  /* ---------- 番剧 / 电影推荐：进频道就给一批，每次启动换一批 ---------- */
+  var pgcDiscoverState = { kind: '', items: [], loading: false, updatedAt: 0, poolSize: 0 };
+  var PGC_DISCOVER_COUNT = 12;
+  function pgcSeenKey(kind) { return 'bili_pgc_seen_' + (kind === 'movie' ? 'movie' : 'bangumi'); }
+  function fetchPgcPool(kind) {
+    var seasonType = kind === 'movie' ? 2 : 1;
+    var url = 'https://api.bilibili.com/pgc/web/rank/list?day=3&season_type=' + seasonType;
+    return hotTimeout(apiPgc(url), 14000).then(function (data) {
+      var list = (data && Array.isArray(data.list)) ? data.list : [];
+      if (!list.length) throw new Error('榜单没有返回内容');
+      var pool = list.map(function (r) {
+        var score = String(r.rating || '').replace(/[^0-9.]/g, '');
+        return {
+          season_id: r.season_id,
+          title: cleanSearchTitle(r.title || ''),
+          cover: fixCover(r.cover || r.ss_horizontal_cover || ''),
+          media_score: { score: score },
+          index_show: (r.new_ep && r.new_ep.index_show) || '',
+          styles: [],
+          desc: '',
+          _score: Number(score) || 0,
+          _views: Number((r.stat || {}).view) || 0
+        };
+      }).filter(function (x) { return x.season_id && x.title; });
+      if (!pool.length) throw new Error('榜单没有可用的' + pgcSearchKindLabel(kind));
+      // 先按评分和播放量排一遍，只在前 60 部里抽：随机换批，但不会把 6 分的塞进推荐位
+      pool.sort(function (a, b) { return (b._score - a._score) || (b._views - a._views); });
+      return pool.slice(0, 60);
+    });
+  }
+  // 排除最近推荐过的，随机取 12 部；整池都推过就清空历史重新来一轮
+  function pickPgcDiscover(pool, kind) {
+    var key = pgcSeenKey(kind);
+    var seenIds = loadSeen(key);
+    var seen = {};
+    seenIds.forEach(function (id) { seen[id] = 1; });
+    var fresh = pool.filter(function (x) { return !seen[String(x.season_id)]; });
+    if (fresh.length < Math.min(PGC_DISCOVER_COUNT, pool.length)) {
+      seenIds = [];
+      fresh = pool.slice();
+    }
+    shuffleInPlace(fresh);
+    var picked = fresh.slice(0, PGC_DISCOVER_COUNT);
+    saveSeen(key, picked.map(function (x) { return String(x.season_id); }).concat(seenIds));
+    return picked;
+  }
+  function renderPgcDiscover(kind, items, poolSize) {
+    renderPgcSearchResults(items, kind);
+    if (pgcResultsTitle) pgcResultsTitle.textContent = '为你推荐';
+    if (pgcResultsSub) pgcResultsSub.textContent = '为你推荐 · 每次启动换一批（候选 ' + poolSize + ' 部' + pgcSearchKindLabel(kind) + '）';
+    if (pgcResultsCount) pgcResultsCount.textContent = '本次推荐 ' + items.length + ' 部';
+    if (pgcSearchPager) pgcSearchPager.hidden = true;
+    if (pgcSearchEmpty) pgcSearchEmpty.hidden = items.length > 0;
+    if (pgcDiscoverRefresh) pgcDiscoverRefresh.hidden = items.length === 0;
+  }
+  function loadPgcDiscover(kind, opts) {
+    opts = opts || {};
+    if (!pgcResultGrid) return Promise.resolve();
+    kind = kind === 'movie' ? 'movie' : 'bangumi';
+    if (pgcDiscoverState.loading) return Promise.resolve();
+    if (!opts.force && pgcDiscoverState.kind === kind && pgcDiscoverState.items.length &&
+        Date.now() - pgcDiscoverState.updatedAt < 5 * 60e3) {
+      renderPgcDiscover(kind, pgcDiscoverState.items, pgcDiscoverState.poolSize);
+      return Promise.resolve();
+    }
+    pgcDiscoverState.loading = true;
+    if (pgcDiscoverRefresh) pgcDiscoverRefresh.disabled = true;
+    if (pgcResultsSub) pgcResultsSub.textContent = '正在挑选' + pgcSearchKindLabel(kind) + '…';
+    setPgcSearchStatus('loading', '正在获取' + pgcSearchKindLabel(kind) + '推荐…');
+    return fetchPgcPool(kind).then(function (pool) {
+      var picked = pickPgcDiscover(pool, kind);
+      pgcDiscoverState = { kind: kind, items: picked, loading: false, updatedAt: Date.now(), poolSize: pool.length };
+      renderPgcDiscover(kind, picked, pool.length);
+      setPgcSearchStatus('ok', '推荐已更新 · 想看别的点「换一批」，或直接搜索');
+    }).catch(function (err) {
+      pgcDiscoverState.loading = false;
+      // 拿不到推荐不能挡搜索：清掉旧的推荐卡片，把入口留给搜索
+      if (pgcResultGrid) pgcResultGrid.innerHTML = '';
+      if (pgcResultsSub) pgcResultsSub.textContent = '推荐暂时不可用，输入关键词直接搜索。';
+      if (pgcResultsCount) pgcResultsCount.textContent = '';
+      setPgcSearchStatus('warn', '推荐加载失败：' + ((err && err.message) || '网络错误') + '，可直接搜索');
+      if (pgcSearchEmpty) pgcSearchEmpty.hidden = false;
+      if (pgcEmptyTitle) pgcEmptyTitle.textContent = '搜索你的下一部' + pgcSearchKindLabel(kind);
+      if (pgcEmptyDesc) pgcEmptyDesc.textContent = '支持名称、ss / ep 编号和页面链接。';
+      if (pgcDiscoverRefresh) pgcDiscoverRefresh.hidden = false;
+    }).finally(function () {
+      if (pgcDiscoverRefresh) pgcDiscoverRefresh.disabled = false;
+    });
+  }
+  if (pgcDiscoverRefresh) {
+    pgcDiscoverRefresh.addEventListener('click', function () {
+      loadPgcDiscover(contentMode, { force: true });
+    });
+  }
+
   function doPgcSearch(keyword, page) {
     var kw = String(keyword || '').trim();
     var kind = contentMode === 'movie' ? 'movie' : 'bangumi';
@@ -7787,6 +7979,8 @@
     var ps = 20;
     pgcSearchState = { kind: kind, kw: kw, page: pg, pageSize: ps, total: 0 };
     setPgcSearchStatus('loading', '正在搜索' + pgcSearchKindLabel(kind) + '「' + kw + '」…');
+    if (pgcResultsTitle) pgcResultsTitle.textContent = '搜索结果';
+    if (pgcDiscoverRefresh) pgcDiscoverRefresh.hidden = true;
     if (pgcSearchEmpty) pgcSearchEmpty.hidden = true;
     if (pgcResultsCount) pgcResultsCount.textContent = '';
     if (pgcSearchPager) pgcSearchPager.hidden = true;
@@ -7849,6 +8043,7 @@
     pgcSearchInput.value = '';
     pgcSearchClear.hidden = true;
     clearPgcSearchResults();
+    loadPgcDiscover(contentMode);
     pgcSearchInput.focus();
   });
   if (pgcQuick) pgcQuick.addEventListener('click', function (ev) {

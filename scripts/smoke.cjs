@@ -121,7 +121,15 @@ const { execFileSync } = require('node:child_process');
           return;
         }
         if (upstream.pathname.endsWith('/playurl')) data = { quality: 80, accept_quality: [80, 64, 32], dash: { video: [{ id: 80, baseUrl: 'https://test.bilivideo.com/video', codecs: 'avc1', bandwidth: 1000 }], audio: [{ id: 30216, baseUrl: 'https://test.bilivideo.com/audio-lo', bandwidth: 67169 }, { id: 30280, baseUrl: 'https://test.bilivideo.com/audio', bandwidth: 140764 }] } };
-        if (upstream.pathname.startsWith('/pgc/view/web/media')) {
+        if (upstream.pathname.startsWith('/pgc/web/rank/list')) {
+          // 番剧推荐候选池：负载挂在 result 下（不是 data），season_type=1 番剧、2 电影
+          const st = upstream.searchParams.get('season_type') === '2' ? 2 : 1;
+          body = { code: 0, result: { list: Array.from({ length: 60 }, (_, i) => ({
+            season_id: (st === 2 ? 70000 : 80000) + i, title: (st === 2 ? '测试电影 ' : '测试番剧 ') + (i + 1),
+            cover: 'https://i0.hdslb.com/rank' + i + '.jpg', rating: (9.8 - i * 0.01).toFixed(1),
+            new_ep: { index_show: '全' + (10 + i) + '话' }, stat: { view: 100000 - i * 1000 }
+          })) } };
+        } else if (upstream.pathname.startsWith('/pgc/view/web/media')) {
           body = { code: 0, result: { media_id: 22630575, season_id: 48412, title: '免费电影测试', type: 2 } };
         } else if (upstream.pathname.startsWith('/pgc/view/web/season') && upstream.searchParams.get('ep_id') === '900001') {
           body = { code: 0, result: {
@@ -523,8 +531,14 @@ const { execFileSync } = require('node:child_process');
     await page.waitForTimeout(160);
     const hotRequestsBefore = upstreamUrls.filter(u => u.includes('/x/web-interface/popular')).length;
     await page.locator('#hot-refresh').click();
-    await page.waitForFunction(() => /第 2 页/.test(document.querySelector('#hot-status').textContent), null, { timeout: 15000 });
+    // 热门改版后不再是「翻到第 2 页」，而是重新抽一批候选页；等按钮从禁用恢复即视为本次刷新结束。
+    await page.waitForFunction(() => /正在/.test(document.querySelector('#hot-status').textContent), null, { timeout: 8000 });
+    await page.waitForFunction(() => {
+      const st = document.querySelector('#hot-status');
+      return !/正在/.test(st.textContent) && document.querySelectorAll('#hot-grid .hot-card').length >= 15;
+    }, null, { timeout: 30000 });
     assert.ok(upstreamUrls.filter(u => u.includes('/x/web-interface/popular')).length > hotRequestsBefore, '刷新应重新请求热门接口');
+    assert.match(await page.locator('#hot-status').innerText(), /热门榜|新内容/, '刷新后状态应说明取了几页、换出多少新内容');
     assert.equal(await page.locator('#hot-refresh').isDisabled(), false, '刷新结束后按钮应恢复可用');
 
     // 点击热门卡片应进入独立的视频播放页（左上角返回键回到推荐页），而不是在推荐页里塞一块播放栏。
@@ -642,6 +656,36 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#dl-dir-reset').click();
     await page.waitForFunction(() => window.biliAPI.getDownloadDir().then(d => !/custom-downloads/.test(d)), null, { timeout: 5000 });
     await page.locator('#settings-close').click();
+
+    // 番剧频道：进来就有推荐，不用先搜索；标题「为你推荐」，可「换一批」，两批不重复
+    await page.locator('.content-tab[data-content="bangumi"]').click();
+    await page.locator('#pgc-result-grid .pgc-result-card').first().waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal((await page.locator('#pgc-results-title').innerText()).trim(), '为你推荐', '番剧频道进入即推荐，标题应是「为你推荐」而不是「搜索结果」');
+    assert.equal(await page.locator('#pgc-discover-refresh').isVisible(), true, '推荐态应提供「换一批」');
+    const pgcTitles = () => page.evaluate(() => [...document.querySelectorAll('#pgc-result-grid .pgc-result-card .pgc-result-name')].map(n => n.textContent.trim()));
+    const bangumiBatch1 = await pgcTitles();
+    assert.ok(bangumiBatch1.length >= 8, `番剧推荐应给一批卡片，实际 ${bangumiBatch1.length}`);
+    assert.equal(new Set(bangumiBatch1).size, bangumiBatch1.length, '同一批推荐不应重复');
+    await page.locator('#pgc-discover-refresh').click();
+    await page.waitForFunction(prev => {
+      const now = [...document.querySelectorAll('#pgc-result-grid .pgc-result-card .pgc-result-name')].map(n => n.textContent.trim()).join('|');
+      return now && now !== prev;
+    }, bangumiBatch1.join('|'), { timeout: 15000 });
+    const bangumiBatch2 = await pgcTitles();
+    assert.equal(new Set(bangumiBatch2).size, bangumiBatch2.length, '换一批后不应有重复');
+    assert.ok(bangumiBatch2.filter(t => bangumiBatch1.includes(t)).length <= 3, '候选池 60 部时，换一批最多只该重复 3 部');
+    // 搜索时应隐藏「换一批」并回到「搜索结果」，清空后恢复推荐
+    await page.locator('#pgc-search-input').fill('测试番剧 3');
+    await page.locator('#pgc-search-btn').click();
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator('#pgc-discover-refresh').isVisible(), false, '搜索态应隐藏「换一批」');
+    assert.equal((await page.locator('#pgc-results-title').innerText()).trim(), '搜索结果', '搜索态标题应为「搜索结果」');
+    await page.locator('#pgc-search-clear').click();
+    await page.waitForFunction(() => {
+      const t = document.querySelector('#pgc-results-title');
+      return t && t.textContent.trim() === '为你推荐';
+    }, null, { timeout: 15000 });
+    assert.ok((await pgcTitles()).length >= 8, '清空搜索后应恢复推荐');
     await page.locator('.content-tab[data-content="hot"]').click();
     await page.locator('#hot-page').waitFor({ state: 'visible', timeout: 10000 });
 
@@ -650,7 +694,7 @@ const { execFileSync } = require('node:child_process');
     assert.deepEqual(errors, []);
     fs.mkdirSync(path.join(root, 'artifacts'), { recursive: true });
     await page.screenshot({ path: path.join(root, 'artifacts/smoke-desktop.png'), fullPage: true });
-    console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory and upower-exclusive handling.');
+    console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
     throw error;
