@@ -121,6 +121,15 @@ const { execFileSync } = require('node:child_process');
           return;
         }
         if (upstream.pathname.endsWith('/playurl')) data = { quality: 80, accept_quality: [80, 64, 32], dash: { video: [{ id: 80, baseUrl: 'https://test.bilivideo.com/video', codecs: 'avc1', bandwidth: 1000 }], audio: [{ id: 30216, baseUrl: 'https://test.bilivideo.com/audio-lo', bandwidth: 67169 }, { id: 30280, baseUrl: 'https://test.bilivideo.com/audio', bandwidth: 140764 }] } };
+        if (upstream.pathname.startsWith('/x/web-interface/ranking/v2')) {
+          // 站内排行榜：热门新内容不足时的补充池，也是 UP 主推荐的来源
+          data = { list: Array.from({ length: 36 }, (_, i) => ({
+            bvid: 'BV1rank00' + String(10 + i), aid: 8000 + i, cid: 9000 + i,
+            title: '排行榜视频 ' + (i + 1), pic: '', duration: 300,
+            owner: { mid: 600000 + i, name: '排行UP' + (i + 1), face: '' },
+            stat: { view: 500000 - i * 5000, danmaku: 100 }
+          })) };
+        }
         if (upstream.pathname.startsWith('/pgc/web/rank/list')) {
           // 番剧推荐候选池：负载挂在 result 下（不是 data），season_type=1 番剧、2 电影
           const st = upstream.searchParams.get('season_type') === '2' ? 2 : 1;
@@ -542,11 +551,13 @@ const { execFileSync } = require('node:child_process');
     assert.equal(await page.locator('#hot-refresh').isDisabled(), false, '刷新结束后按钮应恢复可用');
 
     // 点击热门卡片应进入独立的视频播放页（左上角返回键回到推荐页），而不是在推荐页里塞一块播放栏。
+    // 刷新后第一批可能换成了排行榜来源，标题按点中的那张卡本身来校验
+    const firstHotTitle = (await page.locator('#hot-grid .hot-card .hot-title').first().innerText()).trim();
     await hotCard.click();
     await page.locator('#watch-page').waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await page.locator('#hot-page').isHidden(), true, '打开播放页后推荐页应让位');
     assert.equal(await page.locator('#watch-kind').innerText(), '热门推荐', '播放页应标明来源频道');
-    assert.ok((await page.locator('#hot-watch-title').textContent()).includes('热门视频 1'), '播放页应显示所选视频标题');
+    assert.ok((await page.locator('#hot-watch-title').textContent()).includes(firstHotTitle.slice(0, 6)), '播放页应显示所选视频标题');
     assert.equal(await page.locator('#hot-download').isVisible(), true, '播放页应提供下载本视频按钮');
     assert.ok(await page.locator('#hot-qn option').count() > 0, '播放页应同步清晰度选项');
     await page.waitForFunction(() => document.querySelector('#hot-dl-size').textContent.includes('预估'), null, { timeout: 10000 });
@@ -569,6 +580,23 @@ const { execFileSync } = require('node:child_process');
     assert.match(await page.locator('#up-search-input').getAttribute('placeholder'), /UP 主/, 'UP 主频道应有独立搜索框');
     const upWideBox = await page.locator('#up-search-page').boundingBox();
     assert.ok(upWideBox && upWideBox.width >= 900, 'UP 页应使用桌面宽版布局，实际 ' + (upWideBox && upWideBox.width));
+    // UP 主频道和番剧 / 电影一样：进来先给一批推荐，可换一批，快捷词跟着推荐走
+    await page.waitForFunction(() => document.querySelectorAll('#up-result-grid .up-result-card').length >= 6, null, { timeout: 20000 });
+    assert.equal((await page.locator('#up-results-title').innerText()).trim(), '为你推荐', 'UP 频道进入即推荐，标题应是「为你推荐」');
+    assert.equal(await page.locator('#up-discover-refresh').isVisible(), true, 'UP 推荐态应提供「换一批」');
+    const upNames = () => page.evaluate(() => [...document.querySelectorAll('#up-result-grid .up-name')].map(n => n.textContent.trim()));
+    const upBatch1 = await upNames();
+    assert.equal(new Set(upBatch1).size, upBatch1.length, '同一批 UP 推荐不应重复');
+    const upChips1 = await page.evaluate(() => [...document.querySelectorAll('#up-quick .pgc-quick-chip')].map(n => n.textContent.trim()));
+    assert.ok(upChips1.length >= 2, 'UP 快捷词应随推荐动态生成');
+    await page.locator('#up-discover-refresh').click();
+    await page.waitForFunction(prev => {
+      const now = [...document.querySelectorAll('#up-result-grid .up-name')].map(n => n.textContent.trim()).join('|');
+      return now && now !== prev;
+    }, upBatch1.join('|'), { timeout: 20000 });
+    const upBatch2 = await upNames();
+    assert.ok(upBatch2.filter(n => upBatch1.includes(n)).length <= 2, '换一批应换掉大部分 UP 主');
+
     await page.locator('#up-search-input').fill('影视飓风');
     await page.locator('#up-search-btn').click();
     await page.waitForFunction(() => document.querySelectorAll('#up-result-grid .up-result-card').length === 2, null, { timeout: 15000 });

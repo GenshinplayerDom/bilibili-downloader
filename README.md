@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.9.3-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.9.4-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.9.3**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.9.4**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -18,12 +18,12 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.9.3](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.9.3)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.9.4](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.9.4)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.9.3-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.3/BiliDownloader-1.9.3-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
-| [BiliDownloader-1.9.3-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.3/BiliDownloader-1.9.3-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
+| [BiliDownloader-1.9.4-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.4/BiliDownloader-1.9.4-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
+| [BiliDownloader-1.9.4-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.4/BiliDownloader-1.9.4-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -223,6 +223,7 @@ cd android
 
 ## 版本历史
 
+- **v1.9.4**：推荐不重样 + 四个频道同步换批——① 热门改「跨重启去重」：历史按最近展示时间存 260 条（旧版只有 80 条且不分先后），回填只挑最久没出现的；候选页一次抽 10 页，新内容凑满一屏就停；10 页里独立条目有限（实测约 120 条），新内容不够时再并一份站内排行榜，可选池子抬到 200 条以上。连续 8 次启动实测相邻两批重叠 0/18，144 张卡片零重复（旧版 5 次启动就出现 4 条重复）。历史攒到 200 条才判定「看完一轮」重开，重开时保留上一批做排除项，避免刚看过的又端上来。② 番剧 / 电影 / UP 主三个频道现在进频道就给推荐、每次启动换一批，都带「换一批」；UP 主此前完全没有推荐，现取热门榜作者按近期播放量排序取前 60 位随机 12 位。③ 番剧 / 电影的候选池加上评分门槛（先卡 7.0，不够再退 6.0），榜单尾部 2.x 分的片子不再进推荐位。④ 快捷搜索词不再写死（原来是「流浪地球 / 让子弹飞 / 奥本海默」这种固定三个）：改由本次推荐结果生成，每次启动、每次换一批都跟着变，且点进去一定搜得到。⑤ 修推荐请求比用户搜索晚回来时把搜索结果覆盖掉的问题。
 - **v1.9.3**：推荐改版，每次启动都换一批——① 热门推荐不再固定只读榜单第 1 页（旧实现每次启动是同一屏，且榜单页会随时间整体位移，同一个视频反复出现）：现在每次随机抽 6 个候选页、按「相对已看过的增量」顺序取够 22 条新内容即停，按 bvid / aid 去重后新内容优先、不足才回填看过的；历史只记真正渲染的 20 条、上限 80，连续 5 次启动实测重叠 0 / 0 / 0 / 4。② 番剧与电影原先只有搜索框和静态快捷词，现在进来就是推荐：取 PGC 三日榜（番剧 99 部、电影 48 部）按评分排序成候选池，排除看过的后随机取 12 部，池子不够自动清空历史重来，标题为「为你推荐」、右侧带「换一批」按钮，实测 12 部每次全换、跨启动重叠 0。③ 搜索时按钮隐藏、标题回到「搜索结果」，清空搜索即恢复推荐。
 - **v1.9.2**：登录过期判定修正——① 断网或代理抖动时不再把「登录已过期」翻回「已登录」：旧实现只要探测请求失败就把状态写成已登录，10 分钟缓存一过，界面上的「登录过期」会自己变回「已登录」，随后下载只有 480P，用户完全不知道是登录掉了；现在失败一律沿用上一次对同一账号的结论，并标记为「未验证」（悬停有说明）。② 登录时记下 SESSDATA 的到期时间（B 站默认 180 天），本地时间一过直接判过期，不依赖联网；剩余 7 天内设置页会提示「登录将于 N 天后过期，建议重新登录」，不再等某天下载突然降清才发现。③ 解析或下载遇到接口返回 `-101` 时，立即把徽章刷新成「登录过期」，并给出「请到设置重新登录」的可读提示，降级备注也从笼统的「未登录或非会员」改成「登录已过期（Cookie 失效），已按未登录环境降级」。④ 登录态不再只在启动时判断：每 15 分钟复查一次，窗口重新聚焦时也补一次。⑤ 判定逻辑抽到 `lib/login-probe.js` 并补 9 个单测（覆盖断网不翻转、到期短路、剩余天数、换账号失效等）。同时修复上一版打包脚本把 `package.json` 的 `scripts` / `build` / `devDependencies` 字段写丢的问题——运行时不受影响，但会让开发环境跑不了 `npm test` / `npm run build`，本次已恢复。
 - **v1.9.1**：桌面端续传与原环节的真实性修正——① 高清（DASH 合流）任务暂停后不再把已下载的分片一起删掉：旧代码在收尾时无条件清空临时容器，「继续下载」时又清一次，导致跨重启与同一次运行内的续传都退化成从头重下；现在暂停 / 取消保留工作文件，成功后才清理，并顺带清掉被复用的旧容器。② 续传粒度从「整片完成」细化到「片内已落盘字节」：16 线程并下时暂停往往一片都没完成，过去只能从 0 开始，现在从已落盘偏移接着请求（元数据升级到 v3，兼容旧格式）；实测暂停在 47% → 关闭应用 → 重开后点继续，从 47% 继续到完成，产物与一次下完的 md5 完全一致、可正常解码。③ 任务卡进度改为按已下载字节 / 总字节加权（音频小、视频大时不再先冲到 90% 再被拉回），并修掉一处进度重复计数导致的虚高。④ 磁盘预检不再把同一路媒体的多个镜像地址累加估算（24 MB 视频曾被放大到数倍需求、明明空间够却拒绝下载），合流系数从 2.5 收到 2.1。⑤ 启动时清理下载目录里超过 2 小时、且不属于任何待续传任务的 `.bili-parts-*` / `.bili-mux-*` 孤立临时目录，避免中断后残留占空间；2 小时内的目录一律保留。续传提示文案也不再在无可用分片时谎报「正在续传」。
