@@ -26,8 +26,8 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 | --- | --- | --- |
 | [BiliDownloader-1.10.0-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-Setup.exe) | 64 位 Windows 安装版（首次安装 / 跨大版本） | 179.0 MB |
 | [BiliDownloader-1.10.0-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.0-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-app.asar) | 增量补丁（已在软件内自动使用，手装可替换 `resources/app.asar`） | 0.8 MB |
-| [BiliDownloader-1.10.0-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-patch.json) | 补丁元数据（版本 / 大小 / sha256） | 1 KB |
+| [BiliDownloader-1.10.0-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-app.asar) | 增量补丁（已在软件内自动使用，手装可替换 `resources/app.asar`） | 0.8 MB |
+| [BiliDownloader-1.10.0-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
