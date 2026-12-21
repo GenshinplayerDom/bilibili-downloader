@@ -28,6 +28,8 @@ const { execFileSync } = require('node:child_process');
       globalThis.smokeFail = false;
       Downloader.prototype.response = async function (url, headers, signal) {
         if (globalThis.smokeFail) throw new Error('模拟网络中断');
+        // 直链过期：B 站直链约 2 小时失效，续传若沿用旧地址就是这里的效果
+        if (/expired/.test(new URL(url).pathname)) throw new Error('HTTP 403');
         const fixture = globalThis.smokeMedia && globalThis.smokeMedia[new URL(url).pathname];
         const data = fixture ? require('fs').readFileSync(fixture) : Buffer.alloc(64 * 1024, 0x5a);
         const range = /bytes=(\d+)-(\d+)/.exec(headers.Range || '');
@@ -892,7 +894,41 @@ const { execFileSync } = require('node:child_process');
     // 切成音频类型时，MP3 音质行必须跟着保存的格式显示，否则用户看不到自己存的码率
     await page.evaluate(() => document.querySelector('#type-seg [data-type="audio"]').click());
     assert.equal(await page.evaluate(() => document.getElementById('opt-aq').hidden), false, '音频格式为 mp3 时音质行应显示');
-    console.log('PASS: Electron launch, safe title rendering, multi-part link routing, pause/resume, task preservation, collision protection, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
+    // v1.10.8：跨重启续传必须先刷新直链。
+    // 旧版直接把 localStorage 里存的 URL 拿去续传，隔天点「继续下载」必然 403，
+    // 用户只能取消重下、白丢已有分片。这里塞一条指向过期地址的续传记录：
+    // 只有「续传前重新取流」跑通，文件才下得下来。
+    await page.evaluate(() => {
+      const meta = {
+        key: 'resume-check.m4a', kind: 'stream', type: 'audio',
+        urls: ['https://test.bilivideo.com/expired-audio'],
+        filename: 'resume-check.m4a', threads: 4,
+        name: '续传直链刷新测试', badge: '续传',
+        settings: { qn: 80, enc: 'auto', af: 'm4a', aq: 192, threads: 4, format: 'mp4' },
+        resumeDir: null,
+        source: { kind: 'video', bvid: 'BV1xx411c7mD', aid: 1, cid: 10, pageIndex: 0, title: '下载体验测试' },
+        time: Date.now()
+      };
+      localStorage.setItem('bili_resume', JSON.stringify({ [meta.key]: meta }));
+    });
+    await page.reload();
+    await page.waitForSelector('#queue-orb', { timeout: 15000 });
+    await openQueue();
+    const resumeCard = page.locator('#queue-list .task-card', { hasText: '续传直链刷新测试' });
+    await resumeCard.waitFor({ state: 'visible', timeout: 15000 });
+    await resumeCard.locator('.task-resume').click({ force: true });
+    await page.waitForFunction(() => {
+      const card = [...document.querySelectorAll('#queue-list .task-card')].find(c => /续传直链刷新测试/.test(c.textContent));
+      return !!(card && card.querySelector('.task-status.done'));
+    }, null, { timeout: 25000 });
+    // 落盘位置受前面「自定义下载目录」用例影响，这里只断言主进程回报的保存结果：
+    // 没有刷新直链时这一步会是「下载失败 HTTP 403」，卡片停在 error。
+    const savedNote = await resumeCard.locator('.task-note').innerText().catch(() => '');
+    const dlDirNow = await page.evaluate(() => window.biliAPI.getDownloadDir().catch(() => ''));
+    assert.match(savedNote, /已保存：resume-check/, '续传应使用刷新后的直链并保存成功，实际备注：' + savedNote + '（下载目录 ' + dlDirNow + '）');
+    await closeQueue();
+
+    console.log('PASS: Electron launch, safe title rendering, multi-part link routing, pause/resume, task preservation, collision protection, resume URL refresh, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation, resume URL refresh and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
     throw error;

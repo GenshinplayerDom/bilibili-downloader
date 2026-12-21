@@ -3342,6 +3342,47 @@
     delete map[t._resumeMeta.key];
     resumeSave(map);
   }
+  /** 存进续传元信息的最小来源信息：够 fetchPlayurl 重新取流，又不会把整个 source 写进 localStorage */
+  function resumeSource(media) {
+    if (!media) return null;
+    return {
+      kind: media.kind || '', bvid: media.bvid || '', aid: media.aid || null, cid: media.cid || null,
+      epId: media.epId || null, seasonId: media.seasonId || null, pageIndex: media.pageIndex || 0,
+      title: media.title || '', isMovie: !!media.isMovie
+    };
+  }
+  /** 续传前重新取流：返回 { videoUrls, audioUrls }（mux）或 { urls }（stream）；拿不到就 reject 由调用方兜底 */
+  function refreshResumeUrls(meta) {
+    if (!meta || !meta.source) return Promise.reject(new Error('这条续传记录来自旧版本，没有保存视频来源'));
+    var src = meta.source;
+    var st = meta.settings || {};
+    var qn = Number(st.qn) || 80;
+    if (meta.kind === 'mux') {
+      return fetchPlayurl(4048, qn, src).then(function (data) {
+        var pick = pickDash(data, qn, st.enc || 'auto', st.audioPref || 'high');
+        if (!pick || !pick.video || !pick.video.baseUrl) throw new Error('取不到可用的高清流');
+        var vUrls = [pick.video.baseUrl].concat(pick.video.backupUrl || []).filter(Boolean);
+        var aUrls = pick.audio ? [pick.audio.baseUrl].concat(pick.audio.backupUrl || []).filter(Boolean) : [];
+        return { videoUrls: cdnRank(vUrls), audioUrls: cdnRank(aUrls) };
+      });
+    }
+    if (meta.type === 'audio') {
+      return fetchPlayurl(4048, qn, src).then(function (data) {
+        var auds = (data && data.dash && data.dash.audio) || [];
+        if (!auds.length) throw new Error('取不到音频流');
+        var best = auds.reduce(function (a, b) {
+          return (Number(b.bandwidth) || 0) > (Number(a.bandwidth) || 0) ? b : a;
+        });
+        return { urls: cdnRank([best.baseUrl].concat(best.backupUrl || []).filter(Boolean)) };
+      });
+    }
+    // 兼容 MP4 合流（含音频）
+    return fetchPlayurl(1, qn, src).then(function (data) {
+      if (!data || !data.durl || !data.durl.length) throw new Error('取不到 MP4 直链');
+      var d = data.durl[0];
+      return { urls: cdnRank([d.url].concat(d.backup_url || []).filter(Boolean)) };
+    });
+  }
   /** 从持久化元信息重建续传任务（不依赖当前页面解析状态）
    *  autoStart=false：仅恢复为「待继续」入队（重启恢复场景，不自动下载） */
   function resumeStoredTask(meta, autoStart) {
@@ -3362,59 +3403,74 @@
       setTaskNote(t, 'warn', '上次退出时任务未完成，点击「继续下载」恢复');
       return t;
     }
-    setTaskStatus(t, 'running', '继续下载剩余分片…');
     // 没有可复用的分片目录时不要谎报「正在续传」——那其实是整段重下
     var hasParts = !!(meta.kind === 'mux'
       ? (meta.resumeDirs && (meta.resumeDirs.v || meta.resumeDirs.a))
       : meta.resumeDir);
-    setTaskNote(t, 'warn', hasParts ? '已检测到未完成分片，正在续传（跨重启）' : '未找到可复用的分片，将从 0 重新下载');
-    if (meta.kind === 'mux' && window.biliAPI && window.biliAPI.muxDownload) {
-      t.resumeDirs = meta.resumeDirs || {};
-      window.biliAPI.muxDownload({
-        token: t.token,
-        videoUrl: (meta.videoUrls && meta.videoUrls[0]) || undefined,
-        videoUrls: meta.videoUrls,
-        audioUrl: (meta.audioUrls && meta.audioUrls[0]) || undefined,
-        audioUrls: meta.audioUrls,
-        filename: meta.filename,
-        threads: meta.threads || 8,
-        format: meta.format || 'mp4',
-        start: meta.start || null,
-        end: meta.end || null,
-        persistParts: true,
-        resumeDirs: [meta.resumeDirs.v, meta.resumeDirs.a]
-      }).then(function (res) {
-        if (t.cancelled) throw new Error('已取消');
-        if (!res || !res.ok) throw new Error((res && res.error) || '合并失败');
-        t.path = res.path;
-        setTaskStatus(t, 'done', T('done'));
-        setTaskNote(t, 'ok', '已保存：' + (res.filename || meta.filename) + '（' + fmtSize(res.size) + '）');
-        showToast('✅ 续传完成：' + (res.filename || meta.filename), 'ok');
-        addHistoryRecord({ filename: res.filename || meta.filename, path: res.path, size: res.size, type: t.type, quality: '续传' });
-        clearResumeState(t);
-      }).catch(function (err) { handleTaskError(t, err); });
-    } else if (meta.kind === 'stream' && window.biliAPI && window.biliAPI.streamDownload) {
-      window.biliAPI.streamDownload({
-        token: t.token,
-        urls: meta.urls,
-        filename: meta.filename,
-        threads: meta.threads || 8,
-        persistParts: true,
-        resumeDir: meta.resumeDir || undefined
-      }).then(function (res) {
-        if (t.cancelled) throw new Error('已取消');
-        if (!res || !res.ok) throw new Error((res && res.error) || '下载失败');
-        t.path = res.path;
-        setTaskStatus(t, 'done', T('done'));
-        setTaskNote(t, 'ok', '已保存：' + (res.filename || meta.filename) + '（' + fmtSize(res.size) + '）');
-        showToast('✅ 续传完成：' + (res.filename || meta.filename), 'ok');
-        addHistoryRecord({ filename: res.filename || meta.filename, path: res.path, size: res.size, type: t.type });
-        clearResumeState(t);
-      }).catch(function (err) { handleTaskError(t, err); });
-    } else {
-      setTaskStatus(t, 'error', '无法续传');
-      setTaskNote(t, 'warn', '当前环境不支持断点续传（需桌面客户端）');
-    }
+    var begin = function (fresh) {
+      // fresh 是刚取回的新直链；没有（无来源信息 / 刷新失败）就沿用上次存的地址
+      var useMeta = fresh ? Object.assign({}, meta, fresh) : meta;
+      setTaskStatus(t, 'running', '继续下载剩余分片…');
+      var note = hasParts ? '正在续传（跨重启）' : '未找到可复用的分片，将从 0 重新下载';
+      setTaskNote(t, 'warn', (fresh ? '已刷新下载地址，' : '') + note);
+      if (meta.kind === 'mux' && window.biliAPI && window.biliAPI.muxDownload) {
+        var rdirs = meta.resumeDirs || {};
+        t.resumeDirs = rdirs;
+        window.biliAPI.muxDownload({
+          token: t.token,
+          videoUrl: (useMeta.videoUrls && useMeta.videoUrls[0]) || undefined,
+          videoUrls: useMeta.videoUrls,
+          audioUrl: (useMeta.audioUrls && useMeta.audioUrls[0]) || undefined,
+          audioUrls: useMeta.audioUrls,
+          filename: meta.filename,
+          threads: meta.threads || 8,
+          format: meta.format || 'mp4',
+          start: meta.start || null,
+          end: meta.end || null,
+          persistParts: true,
+          resumeDirs: [rdirs.v, rdirs.a]
+        }).then(function (res) {
+          if (t.cancelled) throw new Error('已取消');
+          if (!res || !res.ok) throw new Error((res && res.error) || '合并失败');
+          t.path = res.path;
+          setTaskStatus(t, 'done', T('done'));
+          setTaskNote(t, 'ok', '已保存：' + (res.filename || meta.filename) + '（' + fmtSize(res.size) + '）');
+          showToast('✅ 续传完成：' + (res.filename || meta.filename), 'ok');
+          addHistoryRecord({ filename: res.filename || meta.filename, path: res.path, size: res.size, type: t.type, quality: '续传' });
+          clearResumeState(t);
+        }).catch(function (err) { handleTaskError(t, err); });
+      } else if (meta.kind === 'stream' && window.biliAPI && window.biliAPI.streamDownload) {
+        window.biliAPI.streamDownload({
+          token: t.token,
+          urls: useMeta.urls,
+          filename: meta.filename,
+          threads: meta.threads || 8,
+          persistParts: true,
+          resumeDir: meta.resumeDir || undefined
+        }).then(function (res) {
+          if (t.cancelled) throw new Error('已取消');
+          if (!res || !res.ok) throw new Error((res && res.error) || '下载失败');
+          t.path = res.path;
+          setTaskStatus(t, 'done', T('done'));
+          setTaskNote(t, 'ok', '已保存：' + (res.filename || meta.filename) + '（' + fmtSize(res.size) + '）');
+          showToast('✅ 续传完成：' + (res.filename || meta.filename), 'ok');
+          addHistoryRecord({ filename: res.filename || meta.filename, path: res.path, size: res.size, type: t.type });
+          clearResumeState(t);
+        }).catch(function (err) { handleTaskError(t, err); });
+      } else {
+        setTaskStatus(t, 'error', '无法续传');
+        setTaskNote(t, 'warn', '当前环境不支持断点续传（需桌面客户端）');
+      }
+    };
+    // 直链只有约 2 小时有效（主流程自 v1.10.5 起按 deadline 主动失效）。
+    // 把上次存的 URL 直接拿去续传，隔天点「继续下载」必然 403，分片重试也全灭，
+    // 用户只能取消重下、白丢已有分片 —— 所以先按保存的来源重新取一次流再续。
+    setTaskStatus(t, 'running', '正在刷新下载地址…');
+    setTaskNote(t, 'warn', hasParts ? '已检测到未完成分片，正在刷新下载地址…' : '正在刷新下载地址…');
+    refreshResumeUrls(meta).then(begin).catch(function (e) {
+      setTaskNote(t, 'warn', '刷新下载地址失败（' + ((e && e.message) || '网络错误') + '），改用上次保存的直链；若提示 403 请重新解析后再下载');
+      begin(null);
+    });
     return t;
   }
   /** 当前仍可续传的临时目录（用于启动清理时保护进度，别把待继续的任务目录当垃圾删了） */
@@ -4370,7 +4426,8 @@
     task.cancelFn = function () { window.biliAPI.streamCancel(task.token); };
     updateTaskControls(task);
     task._resumeMeta = { key: filename, kind: 'stream', urls: urls, filename: filename, threads: task.settings.threads,
-      name: task.name, badge: task.badge, type: task.type, settings: Object.assign({}, task.settings), resumeDir: task.resumeDir, time: Date.now() };
+      name: task.name, badge: task.badge, type: task.type, settings: Object.assign({}, task.settings), resumeDir: task.resumeDir,
+      source: resumeSource(task.source), time: Date.now() };
     return window.biliAPI.streamDownload({ token: task.token, urls: urls, filename: filename, threads: task.settings.threads,
       persistParts: true, resumeDir: task.resumeDir || undefined }).then(function (res) {
       if (task.cancelled) throw new Error('已取消');
@@ -4492,7 +4549,8 @@
         };
         task._resumeMeta = { key: filename, kind: 'mux', videoUrls: entry.videoUrls, audioUrls: entry.audioUrls,
           filename: filename, threads: threads, format: fmt, start: clip ? clip.start : null, end: clip ? clip.end : null,
-          name: task.name, badge: task.badge, type: task.type, settings: Object.assign({}, task.settings), resumeDirs: task.resumeDirs, time: Date.now() };
+          name: task.name, badge: task.badge, type: task.type, settings: Object.assign({}, task.settings), resumeDirs: task.resumeDirs,
+          source: resumeSource(task.source), time: Date.now() };
         if (IS_ANDROID && window.biliAPI && window.biliAPI.muxDASH) {
           androidMuxDownload(task, entry, filename, fmt);
           return;
@@ -6558,7 +6616,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.7';
+  var APP_VERSION = '1.10.8';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.7-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.8-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.7**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.8**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.7](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.7)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.8](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.8)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.7-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.7/BiliDownloader-1.10.7-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.7-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.7/BiliDownloader-1.10.7-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.7-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.7/BiliDownloader-1.10.7-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.7-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.7/BiliDownloader-1.10.7-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.8-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.8/BiliDownloader-1.10.8-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.8-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.8/BiliDownloader-1.10.8-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.8-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.8/BiliDownloader-1.10.8-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.8-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.8/BiliDownloader-1.10.8-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.7 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.8 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -243,6 +243,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.8**：修「隔天点继续下载必然失败」——① 断点续传保存的是「上次取流时的直链」，而 B 站直链约 2 小时过期（主流程自 1.10.5 起已按 `deadline` 主动失效，续传这条路没跟上）：关闭软件、第二天打开点「继续下载」，用的还是昨天的地址，分片重试 3 次全 403，任务直接失败，用户只能取消重下、白丢已经下好的分片。现在续传前会先按保存的视频来源（bvid / cid / 选集）重新取一次流，再把新地址交给下载器，已有分片照常复用；取流失败时退回旧地址并提示「若 403 请重新解析后下载」。② 续传记录里新增最小来源信息（旧记录没有也能跑，只是无法刷新）。③ 顺带修旧记录缺 `resumeDirs` 时直接读属性会抛异常的问题。④ 回归：单测 56 项、lint、整条冒烟（新增「过期直链 → 续传后仍能落盘」用例，旧代码必失败）全过。
 - **v1.10.7**：修「分 P 链接粘进来永远下第一集」——① B 站里点开第 3 P，地址栏是 `...?p=3`，但链接解析只取 BV 号、把 `?p=` 整个丢掉，解析结果永远是 P1：标题写着第一集、实际也下第一集，多 P 视频（课程 / 合集 / 番剧分集）用户必须每次手动在分 P 列表里再点一次；现在解析时会带上分 P 序号，直接落到那一 P。② 同时修掉分 P 列表的选中态：旧实现渲染时把高亮写死在第 0 个，即使状态已经切到 P3，列表上亮着的仍是 P1；并且切入某一 P 时 `cid` / 时长也一并换成该 P 自己的，避免「标题是 P3、取流用的是 P1 的 cid」。③ 链接里的 P 号超出范围时给出「链接里的 P9 不存在，已选择 P1」提示，而不是静默给第 1 集。④ 回归：新增 `pageParamOf` 单测 3 项 + 冒烟「?p=2 必须选中 P2」断言，单测 56 项全过。
 - **v1.10.6**：静态扫描揪出三处「调用不存在的函数 / 键被覆盖」——① 修「收藏夹点了没反应」：收藏夹列表点标题走的是 `parseUrl()`，而全文件只有解析入口 `startParse(text)`，这个函数根本不存在，点一下只会抛 `ReferenceError`，收藏夹等于完全不可用；现在直接走同一个解析入口。② 修「切语言只生效一半」：`applyLang` 里调用同样不存在的 `renderTasks()`，只要界面上有任务就抛异常，其后的代理状态、保存目录说明、并发说明、更新面板、登录态文案全部停在旧语言；现在改为逐个刷新任务卡片与队列行，并把顺序调成「先改卡片文案、再同步队列行」，否则队列里的状态仍是旧语言。③ 修「排队提示显示成设置项标签」：中英文案里 `maxConc` 各定义两次，后一条（设置项标签「同时下载数上限」）静默覆盖了前一条排队提示，排队任务因此永远显示「同时下载数上限」；排队提示改用独立键 `maxConcNote`。④ 新增 `npm run lint`（eslint：未定义标识符 / 重复键 / 不可达代码 / 重复声明）与 5 项文案一致性单测（中英键集对齐、重复键、代码与 HTML 引用的键都存在），冒烟新增「有任务时切语言必须整段跑完」用例。⑤ 顺带清掉不可达的 `return` 与已被整池洗牌取代的 `pickHotPages()`。回归：单测 53 项、lint、整条冒烟全过。
 - **v1.10.5**：重试回归调度器 + 直链缓存按服务端到期时间失效——① 修「重试绕开并发上限」：主任务区和队列卡片的「重试」原先直接 `runTaskByType`，达到并发上限时仍然立刻开跑，实际并发数会超出设置（内存与 B 站风控都受影响），批量失败后逐个重试尤其明显；现在重试与首次下载走同一个调度器，满了就排队。② 修「放置两小时再点下载直接 403」：下载地址缓存原来按固定 6 小时有效，而 B 站直链实际约 2 小时过期，缓存一过就是一连串 403，用户只能手动点重试；现在优先读 `playurl` 返回的 `deadline`（权威到期时刻，留 60 秒余量），没有 `deadline` 的旧条目退回 90 分钟，勾了「锁定缓存」也仍然按 `deadline` 失效。③ 批量面板里改的清晰度 / 编码 / 音频格式 / 线程数现在会一并写进偏好，不再出现「批量里设了 16 线程，下次启动又变回 8」。④ 回归：单测 48 项与整条冒烟（含重试用例）全过。
