@@ -987,7 +987,7 @@ function registerIpc() {
       patchError: ''
     };
     if (!result.newer) return result;
-    const pair = updater.pickPatchAssets(rel.assets || []);
+    const pair = updater.pickPatchAssets(rel.assets || [], process.arch);
     if (!pair || pair.version !== tag) {
       result.patchError = '本次发布没有提供增量包，只能下载完整安装包';
       return result;
@@ -996,10 +996,14 @@ function registerIpc() {
       const metaRaw = await updateJson(pair.meta.browser_download_url);
       const meta = updater.normalizePatchMeta(metaRaw);
       if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
+      if (meta.arch && meta.arch !== updater.normalizeArch(process.arch)) {
+        throw new Error('补丁架构（' + meta.arch + '）与当前程序（' + updater.normalizeArch(process.arch) + '）不一致');
+      }
       result.patch = {
         version: meta.version,
         size: meta.size,
         sha256: meta.sha256,
+        arch: meta.arch,
         url: pair.asar.browser_download_url
       };
     } catch (e) {

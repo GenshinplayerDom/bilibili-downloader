@@ -49,6 +49,24 @@ test('补丁配对：同版本 json + asar 齐全才返回，取最高版本', (
   assert.match(pair.meta.name, /patch\.json$/);
 });
 
+test('补丁配对：带架构后缀时按客户端架构挑，跨架构补丁忽略', () => {
+  const n = name => ({ name, browser_download_url: 'https://x/' + name });
+  const assets = [
+    n('BiliDownloader-1.10.0-x64-app.asar'), n('BiliDownloader-1.10.0-x64-patch.json'),
+    n('BiliDownloader-1.10.0-ia32-app.asar'), n('BiliDownloader-1.10.0-ia32-patch.json')
+  ];
+  assert.strictEqual(updater.pickPatchAssets(assets, 'x64').arch, 'x64');
+  assert.strictEqual(updater.pickPatchAssets(assets, 'ia32').arch, 'ia32');
+  assert.strictEqual(updater.pickPatchAssets(assets, 'arm64'), null, '没有对应架构补丁时回落整包');
+});
+
+test('补丁配对：无架构后缀的产物对所有架构通用', () => {
+  const n = name => ({ name, browser_download_url: 'https://x/' + name });
+  const pair = updater.pickPatchAssets([n('BiliDownloader-1.11.0-app.asar'), n('BiliDownloader-1.11.0-patch.json')], 'x64');
+  assert.strictEqual(pair.version, '1.11.0');
+  assert.strictEqual(pair.arch, '');
+});
+
 test('补丁配对：缺一半或空列表时返回 null（回落到整包）', () => {
   assert.strictEqual(updater.pickPatchAssets([]), null);
   assert.strictEqual(updater.pickPatchAssets(null), null);
@@ -62,7 +80,8 @@ test('补丁配对：缺一半或空列表时返回 null（回落到整包）', 
 test('元数据校验：sha256 / 大小 / 只允许 app.asar', () => {
   const good = { version: 'v1.9.6', sha256: 'a'.repeat(64), size: 4096, file: 'app.asar' };
   const meta = updater.normalizePatchMeta(good);
-  assert.deepStrictEqual(meta, { version: '1.9.6', sha256: 'a'.repeat(64), size: 4096, file: 'app.asar' });
+  assert.deepStrictEqual(meta, { version: '1.9.6', sha256: 'a'.repeat(64), size: 4096, file: 'app.asar', arch: '' });
+  assert.strictEqual(updater.normalizePatchMeta({ ...good, arch: 'x64' }).arch, 'x64');
 
   assert.throws(() => updater.normalizePatchMeta({ ...good, sha256: 'xyz' }), /sha256/);
   assert.throws(() => updater.normalizePatchMeta({ ...good, size: 0 }), /大小/);
