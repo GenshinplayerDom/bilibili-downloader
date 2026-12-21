@@ -5416,7 +5416,24 @@
       ossTitle: '开源信息', ossLicense: '开源协议', ossProject: '项目', ossRepo: '源码仓库', ossProjectName: '哔哩下载器 · GenshinplayerDom',
       ossNote: '本项目基于 MIT 协议开源，可自由使用、修改与分发，请保留署名「GenshinplayerDom」并遵循协议条款。点击上方仓库地址可在浏览器中打开 GitHub 源码页。',
       supportNote: '本软件完全免费开源。如果您觉得好用，可以请作者喝杯奶茶，您的支持便是我最大的动力 ❤', supportBtn: '❤ 支持作者',
-      updateNote: '启动时自动检查 GitHub Releases 新版本；有新版本时会提示前往下载。',
+      updateNote: '启动时自动检查 GitHub Releases 新版本；有更新时只下载变化的补丁（约数 MB），不必重下整个安装包。',
+      upNewFound: '发现新版本 %s（当前 %s）',
+      upDlBtn: '下载更新（%s）',
+      upDlBtnBusy: '正在下载…',
+      upDlNote: '只下载变化的部分，不用重下整个安装包',
+      upPreparing: '准备下载…',
+      upProgress: '已下载 %s%%（%s / %s）',
+      upReady: '补丁已就绪（%s），点击后窗口会关闭并自动重启',
+      upRestart: '重启并安装',
+      upInstalling: '正在安装…',
+      upRetry: '重新下载更新',
+      upDoneToast: '✅ 更新已下载完成，点「重启并安装」即可',
+      upFail: '更新下载失败：%s',
+      upApplyFail: '安装失败：%s',
+      upChecking: '正在检查更新…',
+      upLatest: '当前已是最新版本 %s',
+      upCheckFail: '检查更新失败：%s（可稍后重试）',
+      upFullPkg: '完整安装包：',
       loginExpired: '登录已过期（UID %s），请重新登录', loginExpiring: '登录将于 %s 天后过期（UID %s），建议重新登录', loginOn: '已登录（UID %s）', loginOff: '未登录',
       badgeExpired: '登录过期', badgeOn: '已登录', badgeOff: '未登录',
       qnLabels: { '116': '1080P60', '80': '1080P 高清', '64': '720P 高清', '32': '480P', '16': '360P', '6': '240P' },
@@ -5474,7 +5491,24 @@
       ossTitle: 'Open source', ossLicense: 'License', ossProject: 'Project', ossRepo: 'Repository', ossProjectName: 'Bili Downloader · GenshinplayerDom',
       ossNote: 'MIT licensed — free to use, modify and redistribute; keep the \'GenshinplayerDom\' credit and follow the license. Click the repository link above to open it on GitHub.',
       supportNote: 'This app is free and open source. If you find it useful, you can buy the author a coffee ❤', supportBtn: '❤ Support author',
-      updateNote: 'Checks GitHub Releases on startup and tells you when a new version is available.',
+      updateNote: 'Checks GitHub Releases on startup. Incremental updates download only the changed patch (a few MB) instead of the full installer.',
+      upNewFound: 'New version %s (current %s)',
+      upDlBtn: 'Download update (%s)',
+      upDlBtnBusy: 'Downloading…',
+      upDlNote: 'Downloads only what changed, no full installer needed',
+      upPreparing: 'Preparing…',
+      upProgress: '%s%% downloaded (%s / %s)',
+      upReady: 'Patch ready (%s). The app will close and restart.',
+      upRestart: 'Restart & install',
+      upInstalling: 'Installing…',
+      upRetry: 'Download again',
+      upDoneToast: '✅ Update downloaded — click "Restart & install"',
+      upFail: 'Update download failed: %s',
+      upApplyFail: 'Install failed: %s',
+      upChecking: 'Checking for updates…',
+      upLatest: 'Already up to date (%s)',
+      upCheckFail: 'Update check failed: %s (try again later)',
+      upFullPkg: 'Full installer:',
       loginExpired: 'Session expired (UID %s), please sign in again', loginExpiring: 'Session expires in %s days (UID %s), please sign in again', loginOn: 'Signed in (UID %s)', loginOff: 'Not signed in',
       badgeExpired: 'Expired', badgeOn: 'Signed in', badgeOff: 'Guest',
       qnLabels: { '116': '1080P60', '80': '1080P HD', '64': '720P HD', '32': '480P', '16': '360P', '6': '240P' },
@@ -5515,11 +5549,12 @@
     ol.innerHTML = items.map(function (t) { return '<li>' + t + '</li>'; }).join('');
   }
   var curLang = 'zh';
-  function T(k, a1, a2) {
+  function T(k, a1, a2, a3) {
     var d = I18N[curLang] || I18N.zh;
     var s = d[k] !== undefined ? d[k] : (I18N.zh[k] !== undefined ? I18N.zh[k] : k);
     if (a1 !== undefined) s = String(s).replace('%s', a1);
     if (a2 !== undefined) s = String(s).replace('%s', a2);
+    if (a3 !== undefined) s = String(s).replace('%s', a3);
     return s;
   }
   // 语言切换后重建内置下拉选项文字（保留选中值）
@@ -6417,7 +6452,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.9.5';
+  var APP_VERSION = '1.10.0';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6429,49 +6464,139 @@
       window.open(url, '_blank');
     }
   }
-  function checkUpdate(manual) {
+  function fmtMB(bytes) {
+    var n = Number(bytes) || 0;
+    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
+  }
+  /* 新版本提示：有增量包就给「下载更新」按钮（只替换 app.asar），
+   * 没有增量包或校验失败再退到完整安装包链接。 */
+  function renderUpdateFound(state) {
+    var infoEl = updateInfo;
+    if (!infoEl) return;
+    var patch = state && state.patch;
+    var html = T('upNewFound', '<b>v' + escHtml(state.latest) + '</b>', 'v' + escHtml(state.current));
+    var assets = (state.assets || []).filter(function (a) { return a && a.name && /\.(exe|zip|apk)$/i.test(a.name); });
+    if (patch) {
+      html += '<div class="update-patch">' +
+        '<button type="button" class="mini-btn" id="update-download">' + T('upDlBtn', fmtMB(patch.size)) + '</button>' +
+        '<span class="update-patch-note" id="update-progress">' + T('upDlNote') + '</span>' +
+        '</div>';
+    } else if (state.patchError) {
+      html += '<div class="update-patch-note">' + escHtml(state.patchError) + '</div>';
+    }
+    if (assets.length) {
+      html += '<div style="margin-top:6px;font-size:12px;line-height:1.9">' + T('upFullPkg') + ' ';
+      assets.forEach(function (a, i) {
+        html += '<a href="javascript:void(0)" data-url="' + escHtml(a.url) + '" class="update-asset">' + escHtml(a.name) + '</a>' + (i < assets.length - 1 ? ' ｜ ' : '');
+      });
+      html += '</div>';
+    }
+    infoEl.innerHTML = html;
+    var dl = document.getElementById('update-download');
+    if (dl) dl.addEventListener('click', function () { startIncrementalUpdate(state); });
+    var ats = infoEl.querySelectorAll('.update-asset');
+    Array.prototype.forEach.call(ats, function (a) {
+      a.addEventListener('click', function () { openReleasePage(a.getAttribute('data-url')); });
+    });
+  }
+  function startIncrementalUpdate(state) {
+    var btn = document.getElementById('update-download');
+    var note = document.getElementById('update-progress');
+    if (!state.patch || !window.biliAPI || !window.biliAPI.updateDownload) return;
+    if (btn) { btn.disabled = true; btn.textContent = T('upDlBtnBusy'); }
+    if (note) note.textContent = T('upPreparing');
+    if (window.biliAPI.onUpdateProgress) {
+      window.biliAPI.onUpdateProgress(function (p) {
+        if (!note) return;
+        var total = Number(p && p.total) || state.patch.size;
+        var pct = total ? Math.min(100, Math.round((Number(p.received) || 0) / total * 100)) : 0;
+        var speed = p && p.speed ? (' · ' + fmtMB(p.speed) + '/s') : '';
+        note.textContent = T('upProgress', pct, fmtMB(p && p.received), fmtMB(total)) + speed;
+      });
+    }
+    window.biliAPI.updateDownload({ patch: state.patch }).then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || '下载失败');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = T('upRestart');
+        btn.setAttribute('data-ready', '1');
+      }
+      if (note) note.textContent = T('upReady', fmtMB(state.patch.size));
+      if (btn) {
+        btn.onclick = function () {
+          btn.disabled = true;
+          btn.textContent = T('upInstalling');
+          window.biliAPI.updateApply({ path: res.path, sha256: state.patch.sha256 }).then(function (r) {
+            if (!r || !r.ok) {
+              btn.disabled = false;
+              btn.textContent = T('upRestart');
+              showToast(T('upApplyFail', (r && r.error) || '未知错误'), 'fail');
+            }
+          }).catch(function (err) {
+            btn.disabled = false;
+            btn.textContent = T('upRestart');
+            showToast(T('upApplyFail', (err && err.message) || '未知错误'), 'fail');
+          });
+        };
+      }
+      showToast(T('upDoneToast'), 'ok');
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = T('upRetry'); }
+      if (note) note.textContent = T('upFail', (err && err.message) || '网络错误');
+      showToast(T('upFail', (err && err.message) || '网络错误'), 'fail');
+    });
+  }
+  /* 无 Electron 桥（网页 / 油猴）时的旧逻辑：只列发布页与整包直链 */
+  function checkUpdateLegacy(manual) {
     var infoEl = updateInfo || document.getElementById('update-info');
-    if (infoEl && manual) infoEl.textContent = '正在检查更新…';
+    if (infoEl && manual) infoEl.textContent = T('upChecking');
     fetch('https://api.github.com/repos/GenshinplayerDom/bilibili-downloader/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (rel) {
         var tag = String(rel.tag_name || '').replace(/^v/i, '');
-        var cur = APP_VERSION;
-        var newer = false;
-        try {
-          var a = cur.split('.').map(Number), b = tag.split('.').map(Number);
-          newer = (b[0] || 0) > (a[0] || 0) || ((b[0] || 0) === (a[0] || 0) && (b[1] || 0) > (a[1] || 0)) || ((b[0] || 0) === (a[0] || 0) && (b[1] || 0) === (a[1] || 0) && (b[2] || 0) > (a[2] || 0));
-        } catch (e) { }
-        if (newer) {
-          if (infoEl) {
-            // 网页链接（Release 页）+ 各平台产物直链（点击直接下载，速度更快）
-            var relUrl = 'https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/' + encodeURIComponent(rel.tag_name);
-            var html = '发现新版本 <b>v' + escHtml(tag) + '</b>：<a href="javascript:void(0)" id="update-go">前往下载（网页）</a>';
-            var assets = (rel.assets || []).filter(function (a) { return a && a.name && /\.(exe|zip|apk)$/i.test(a.name); });
-            if (assets.length) {
-              html += '<div style="margin-top:6px;font-size:12px;line-height:1.9">直接下载：';
-              assets.forEach(function (a, i) {
-                html += '<a href="javascript:void(0)" data-url="' + escHtml(a.browser_download_url || relUrl) + '" class="update-asset">' + escHtml(a.name) + '</a>' + (i < assets.length - 1 ? ' ｜ ' : '');
-              });
-              html += '</div>';
-            }
-            infoEl.innerHTML = html;
-            var go = document.getElementById('update-go');
-            if (go) go.addEventListener('click', function () { openReleasePage(relUrl); });
-            var ats = infoEl.querySelectorAll('.update-asset');
-            Array.prototype.forEach.call(ats, function (a) {
-              a.addEventListener('click', function () { openReleasePage(a.getAttribute('data-url')); });
-            });
-          }
-          showToast('🆕 发现新版本 v' + tag + '，可在设置中前往下载', 'warn');
+        if (isNewerVersion(tag, APP_VERSION)) {
+          renderUpdateFound({
+            latest: tag,
+            current: APP_VERSION,
+            assets: (rel.assets || []).filter(function (a) { return a && a.name && a.browser_download_url; })
+              .map(function (a) { return { name: a.name, size: a.size, url: a.browser_download_url }; }),
+            patchError: curLang === 'en' ? 'Incremental update is not available in the web version — use the full installer' : '网页版不支持增量更新，请下载完整安装包'
+          });
+          showToast('🆕 ' + T('upNewFound', 'v' + tag, 'v' + APP_VERSION), 'warn');
         } else {
-          if (infoEl) infoEl.textContent = manual ? '当前已是最新版本 v' + APP_VERSION : infoEl.textContent;
-          if (manual) showToast('当前已是最新版本 v' + APP_VERSION, 'ok');
+          if (infoEl) infoEl.textContent = manual ? T('upLatest', 'v' + APP_VERSION) : infoEl.textContent;
+          if (manual) showToast(T('upLatest', 'v' + APP_VERSION), 'ok');
         }
       })
       .catch(function (err) {
-        if (infoEl && manual) infoEl.textContent = '检查更新失败：' + (err && err.message || '网络错误') + '（可稍后重试）';
+        if (infoEl && manual) infoEl.textContent = T('upCheckFail', (err && err.message) || '网络错误');
       });
+  }
+  function isNewerVersion(latest, current) {
+    var a = String(current || '').split('.').map(Number);
+    var b = String(latest || '').split('.').map(Number);
+    for (var i = 0; i < 3; i++) {
+      if ((b[i] || 0) !== (a[i] || 0)) return (b[i] || 0) > (a[i] || 0);
+    }
+    return false;
+  }
+  function checkUpdate(manual) {
+    var infoEl = updateInfo || document.getElementById('update-info');
+    if (manual && infoEl) infoEl.textContent = '正在检查更新…';
+    if (!window.biliAPI || !window.biliAPI.updateCheck) return checkUpdateLegacy(manual);
+    window.biliAPI.updateCheck().then(function (res) {
+      if (!res || !res.ok) throw new Error((res && res.error) || '检查更新失败');
+      if (res.newer) {
+        renderUpdateFound(res);
+        showToast('🆕 ' + T('upNewFound', 'v' + res.latest, 'v' + APP_VERSION) + (res.patch ? ' · ' + fmtMB(res.patch.size) : ''), 'warn');
+      } else if (infoEl) {
+        infoEl.textContent = manual ? '当前已是最新版本 v' + APP_VERSION : infoEl.textContent;
+        if (manual) showToast(T('upLatest', 'v' + APP_VERSION), 'ok');
+      }
+    }).catch(function (err) {
+      if (infoEl && manual) infoEl.textContent = T('upCheckFail', (err && err.message) || '网络错误');
+    });
   }
   var checkUpdateBtn = $('check-update-btn');
   if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', function () { checkUpdate(true); });

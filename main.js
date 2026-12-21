@@ -12,6 +12,7 @@ const security = require('./lib/security');
 const { CookieStore } = require('./lib/cookie-store');
 const loginProbe = require('./lib/login-probe');
 const { Downloader, DownloadControl } = require('./lib/downloader');
+const updater = require('./lib/updater');
 const { pathToFileURL } = require('url');
 const downloader = new Downloader({ cookie: () => proxy.buildCookie(), connections: 64 });
 // connections=64：批量下载时最多 maxConcurrent(默认8) 个任务并发，每个任务视频流+音频流 2 条流同时下载，
@@ -603,6 +604,102 @@ async function muxDownload(payload) {
   }
 }
 
+/* ---------- 增量更新：只替换 resources/app.asar ---------- */
+// GitHub 域名白名单：不复用 security.validateUrl（那里只放行 B 站域名）
+const UPDATE_HOSTS = new Set([
+  'api.github.com', 'github.com', 'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com', 'raw.githubusercontent.com'
+]);
+const UPDATE_JSON_LIMIT = 256 * 1024;
+let updateJob = null;
+
+function updateRequest(url, depth) {
+  depth = depth || 0;
+  return new Promise((resolve, reject) => {
+    if (depth > 5) return reject(new Error('重定向次数过多'));
+    let u;
+    try { u = new URL(String(url)); } catch (e) { return reject(new Error('更新地址不合法')); }
+    if (u.protocol !== 'https:' || !UPDATE_HOSTS.has(u.hostname)) return reject(new Error('更新地址不在允许的域名内'));
+    const req = require('https').get({
+      hostname: u.hostname, port: 443, path: u.pathname + u.search,
+      headers: {
+        'User-Agent': 'BiliDownloader-Updater',
+        'Accept': 'application/vnd.github+json, application/octet-stream',
+        'Accept-Encoding': 'identity'
+      }
+    }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return updateRequest(new URL(res.headers.location, u).href, depth + 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error('更新请求失败（HTTP ' + res.statusCode + '）'));
+      }
+      resolve(res);
+    });
+    req.on('error', reject);
+    req.setTimeout(20000, () => req.destroy(new Error('更新请求超时')));
+  });
+}
+
+function updateJson(url) {
+  return updateRequest(url).then(res => new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    res.on('data', c => {
+      size += c.length;
+      if (size > UPDATE_JSON_LIMIT) { res.destroy(); return reject(new Error('更新元数据过大')); }
+      chunks.push(c);
+    });
+    res.on('error', reject);
+    res.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (e) { reject(new Error('更新元数据解析失败')); }
+    });
+  }));
+}
+
+function updateDownload(url, dest, total, onProgress) {
+  return new Promise((resolve, reject) => {
+    updateRequest(url).then(res => {
+      const expected = Number(res.headers['content-length']) || Number(total) || 0;
+      let received = 0;
+      const out = fs.createWriteStream(dest + '.part');
+      let failed = false;
+      const fail = err => {
+        if (failed) return;
+        failed = true;
+        out.destroy();
+        try { fs.unlinkSync(dest + '.part'); } catch (_) {}
+        reject(err);
+      };
+      res.on('data', chunk => {
+        received += chunk.length;
+        if (expected && received > expected) return fail(new Error('补丁比预期大，已中止'));
+        if (onProgress) onProgress(received, expected);
+      });
+      res.on('error', fail);
+      out.on('error', fail);
+      out.on('finish', () => {
+        if (failed) return;
+        if (expected && received !== expected) return fail(new Error('补丁下载不完整'));
+        out.close(() => resolve({ received: received, total: expected }));
+      });
+      res.pipe(out);
+    }).catch(reject);
+  });
+}
+
+function updateWorkDir() {
+  const dir = path.join(app.getPath('userData'), 'update');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function updateTargets() {
+  return updater.resolveInstallTargets(path.dirname(process.execPath));
+}
+
 function registerIpc() {
   ipcHandle('bili:proxy-config', async () => { await proxyStart; return { port: PROXY_PORT, token: proxy.getAccessToken() }; });
   ipcHandle('bili:download-pause', (_, token) => ({ ok: controls.has(token) && controls.get(token).pause() }));
@@ -867,6 +964,120 @@ function registerIpc() {
       var j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
       return { ok: true, settings: j };
     } catch (e) { return { ok: false, error: e.message }; }
+  });
+
+  /* ---- 增量更新 ---- */
+  ipcHandle('bili:update-check', async function () {
+    const current = app.getVersion();
+    let rel;
+    try {
+      rel = await updateJson('https://api.github.com/repos/GenshinplayerDom/bilibili-downloader/releases/latest');
+    } catch (e) {
+      return { ok: false, error: e.message || '检查更新失败', current: current };
+    }
+    const tag = String(rel && rel.tag_name || '').replace(/^v/i, '');
+    const result = {
+      ok: true,
+      current: current,
+      latest: tag,
+      newer: updater.isNewer(tag, current),
+      assets: (rel.assets || []).map(a => ({ name: a.name, size: a.size, url: a.browser_download_url })),
+      releaseUrl: String(rel.html_url || ''),
+      patch: null,
+      patchError: ''
+    };
+    if (!result.newer) return result;
+    const pair = updater.pickPatchAssets(rel.assets || []);
+    if (!pair || pair.version !== tag) {
+      result.patchError = '本次发布没有提供增量包，只能下载完整安装包';
+      return result;
+    }
+    try {
+      const metaRaw = await updateJson(pair.meta.browser_download_url);
+      const meta = updater.normalizePatchMeta(metaRaw);
+      if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
+      result.patch = {
+        version: meta.version,
+        size: meta.size,
+        sha256: meta.sha256,
+        url: pair.asar.browser_download_url
+      };
+    } catch (e) {
+      result.patchError = '增量包信息不可用：' + (e.message || '未知错误');
+    }
+    return result;
+  });
+
+  ipcHandle('bili:update-download', async function (event, payload) {
+    const info = payload && payload.patch ? payload.patch : payload || {};
+    try {
+      if (updateJob) throw new Error('已有更新正在下载');
+      if (!updater.isSafeVersion(info.version)) throw new Error('版本号不合法');
+      if (!/^[a-f0-9]{64}$/i.test(String(info.sha256 || ''))) throw new Error('校验值不合法');
+      const dir = path.join(updateWorkDir(), info.version);
+      fs.mkdirSync(dir, { recursive: true });
+      const dest = path.join(dir, 'app.asar');
+      updateJob = { version: info.version };
+      const started = Date.now();
+      let lastSent = 0;
+      await updateDownload(info.url, dest, info.size, (received, total) => {
+        const now = Date.now();
+        if (now - lastSent < 120 && received !== total) return;
+        lastSent = now;
+        const speed = received / Math.max(0.001, (now - started) / 1000);
+        sendProgress('bili:update-progress', { received: received, total: total, speed: speed });
+      });
+      const actual = await updater.sha256File(dest);
+      if (actual.toLowerCase() !== String(info.sha256).toLowerCase()) {
+        fs.unlinkSync(dest);
+        throw new Error('补丁校验失败（sha256 不匹配），请改用完整安装包');
+      }
+      return { ok: true, path: dest, version: info.version };
+    } catch (e) {
+      return { ok: false, error: e.message || '下载失败' };
+    } finally {
+      updateJob = null;
+    }
+  });
+
+  ipcHandle('bili:update-apply', async function (event, payload) {
+    try {
+      const info = payload || {};
+      const staged = String(info.path || '');
+      if (!staged || !/app\.asar$/i.test(staged)) throw new Error('待安装补丁不合法');
+      if (!fs.existsSync(staged)) throw new Error('补丁文件已不存在，请重新下载');
+      const targets = updateTargets();
+      if (!fs.existsSync(targets.targetAsar)) {
+        throw new Error('当前不是安装版目录，无法就地更新（请使用完整安装包）');
+      }
+      if (info.sha256) {
+        const actual = await updater.sha256File(staged);
+        if (actual.toLowerCase() !== String(info.sha256).toLowerCase()) throw new Error('补丁校验失败，请重新下载');
+      }
+      const exePath = process.execPath;
+      const script = updater.buildApplyScript({
+        pid: process.pid,
+        stagedAsar: staged,
+        targetAsar: targets.targetAsar,
+        exePath: exePath
+      });
+      const scriptPath = path.join(updateWorkDir(), 'apply-update.ps1');
+      fs.writeFileSync(scriptPath, '\ufeff' + script, 'utf8');
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath];
+      if (updater.isWritableDir(targets.resources)) {
+        childProcess.spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      } else {
+        // Program Files 下需要管理员权限：由 UAC 弹窗确认后再替换
+        const inner = args.map(a => "'" + String(a).replace(/'/g, "''") + "'").join(',');
+        childProcess.spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+          'Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList ' + inner
+        ], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      }
+      setTimeout(function () { app.quit(); }, 300);
+      return { ok: true, elevated: !updater.isWritableDir(targets.resources) };
+    } catch (e) {
+      return { ok: false, error: e.message || '安装失败' };
+    }
   });
 
   /* ---- 下载历史 + 文件操作 ---- */

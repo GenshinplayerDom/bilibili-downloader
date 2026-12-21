@@ -155,6 +155,14 @@ contextBridge.exposeInMainWorld('biliAPI', {
   fetchDanmaku: function (payload) {
     return ipcRenderer.invoke('bili:fetch-danmaku', payload || {});
   },
+  /* 增量更新（只替换 app.asar，不重下整包） */
+  updateCheck: function () { return ipcRenderer.invoke('bili:update-check'); },
+  updateDownload: function (payload) { return ipcRenderer.invoke('bili:update-download', payload || {}); },
+  updateApply: function (payload) { return ipcRenderer.invoke('bili:update-apply', payload || {}); },
+  onUpdateProgress: function (cb) {
+    ipcRenderer.removeAllListeners('bili:update-progress');
+    ipcRenderer.on('bili:update-progress', function (e, data) { if (cb) cb(data); });
+  },
   /* 设置导出 / 导入 */
   exportSettings: function (data) {
     return ipcRenderer.invoke('bili:export-settings', data || {});

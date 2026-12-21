@@ -1,15 +1,16 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.9.5-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.0-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.9.5**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.0**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
 ## 主要特性
 
+- **增量更新**：软件内点「下载更新」只下载变化的部分（`app.asar`，本版 0.9 MB），不再重下 179 MB 整包；下载后点「重启并安装」自动替换并重启——校验值不符自动丢弃并提示改用完整安装包，权限不足由 UAC 提权完成。
 - **五个顶层频道**：热门推荐 / 视频 / 番剧 / 电影 / **UP 主**。UP 主与番剧、电影同级，是独立频道而不是嵌在番剧里。
 - **每次启动都换一批的推荐**：热门跨重启去重（历史按展示时间记 260 条，回填只挑最久没出现的，实测连续 8 次启动相邻两批重叠 0）；番剧、电影、UP 主三个频道进来就给 12 条推荐，各有「换一批」，候选池 90 部 / 60 位，按评分与热度排序且排除最近推过的；快捷搜索词也跟着本次推荐走，不再写死。
 - **UP 主投稿**：按昵称、UID、`space.bilibili.com/…` 搜索，选中后按发布时间查看投稿；每页 50 条并显示总投稿数，可连续翻页看完整个主页。
@@ -19,20 +20,23 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.9.5](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.9.5)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.0](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.0)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.9.5-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.5/BiliDownloader-1.9.5-x64-Setup.exe) | 64 位 Windows 安装版（推荐） | 179 MB |
-| [BiliDownloader-1.9.5-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.9.5/BiliDownloader-1.9.5-x64-portable.zip) | 64 位免安装便携版 | 180 MB |
+| [BiliDownloader-1.10.0-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-Setup.exe) | 64 位 Windows 安装版（首次安装 / 跨大版本） | 179.0 MB |
+| [BiliDownloader-1.10.0-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.0-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-app.asar) | 增量补丁（已在软件内自动使用，手装可替换 `resources/app.asar`） | 0.9 MB |
+| [BiliDownloader-1.10.0-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-patch.json) | 补丁元数据（版本 / 大小 / sha256） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
+- **从 1.10.0 起可在软件内增量更新**：设置 →「检查更新」→「下载更新」只拉补丁，装完自动重启；只有跨大版本或补丁缺失时才需要整包。
 - 本轮只发布 64 位包；32 位可继续用 [v1.8.8 32 位](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.8.8)。
 
 ## 界面预览
 
-以下截图来自 **v1.9.5 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.0 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -151,6 +155,7 @@ UP 主是独立频道，与番剧、电影平级。进频道先推荐 12 位热�
 - 代理：内置本地代理自动启动，异常时可「一键修复」「代理测速」；也可填自定义代理地址。
 - 登录：登录后可获取账号本身有权限的更高清晰度；凭据使用系统加密存储。
 - 收藏夹、界面语言、设置导入导出、锁定直链缓存（约 6 小时有效）。
+- 更新：设置页「检查更新」每天自动检查一次，也可手动点；有增量包时只下载 `app.asar` 补丁（本版 0.9 MB），校验 sha256 通过后点「重启并安装」替换并自动重启，无需重下整包；没有补丁、校验失败或目录不可写时退回完整安装包。
 
 ## 平台能力对照
 
@@ -227,6 +232,7 @@ cd android
 - `server.js`：带鉴权的本地代理、WBI 签名、设备身份与 412 重试。
 - `lib/downloader.js`：分片下载、校验、重试、暂停 / 取消与连接池。
 - `lib/security.js` / `lib/cookie-store.js`：地址、文件和凭据边界。
+- `lib/updater.js`：增量更新的纯逻辑（版本比较、补丁产物配对、sha256、PowerShell 替换脚本生成）。
 - `android/`：Android 工程；assets 由 `npm run assets:android` 同步。
 - `tests/` / `scripts/smoke.cjs`：核心与界面回归验证。
 - `bilibili-downloader.user.js`：油猴脚本（浏览器直用版）。
@@ -234,6 +240,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.0**：软件内增量更新——① 以前点「检查更新」只能跳发布页、下 179 MB 整包；现在设置页直接给「下载更新（x MB）」，只替换 Electron 的 `resources/app.asar`（本次 0.9 MB，整包 179 MB，小 99.5%），Electron 运行时、FFmpeg 与原生依赖都不重新下载。② 补丁随每次发布上传 `BiliDownloader-<版本>-app.asar` 与 `-patch.json`（版本 / 字节数 / sha256），客户端先下元数据再按大小与 sha256 双重校验，不符立即删除并提示改用完整安装包，不会把坏包写进安装目录。③ 替换由 PowerShell 脚本完成：等旧进程真正退出（Electron 运行时会映射 asar，边跑边覆盖必写坏）→ 备份 `.old` → 覆盖 → 重新拉起 → 清理；安装版在 `Program Files` 下用 `Start-Process -Verb RunAs` 提权，便携版目录可写则直接替换。④ 更新元数据只认 `api.github.com` / `github.com` / `objects.githubusercontent.com` 等 GitHub 域名（不复用只放行 B 站域名的 `validateUrl`），下载同时限制重定向次数、元数据体积与补丁大小上限。⑤ 新增 7 个单测与界面冒烟断言（点检查更新 → 出现增量按钮并标注补丁体积 → 下载完成转「重启并安装」），并保留完整安装包链接作为兜底。
 - **v1.9.5**：把番剧 / 电影的推荐池做大——① 三日榜只有 48 部电影，按 7 分筛完剩 36 部，「换一批」连刷三次就走完一轮；现在额外并进番剧索引库 `pgc/season/index/result` 前 3 页（按热度排序，每页 25 条），和榜单按 season_id 去重合并，候选池从 36/60 部抬到 90 部，能换七批以上。② 索引条目的评分字段是 `score`、热度是「1341.8万追番」这种字符串，已单独解析；同分作品按热度排序，低分片依旧被 7 分门槛挡在外面（不足 12 部才退到 6 分）。③ UP 主推荐加兜底：主源排行榜偶发 412 时，退回热门榜前 3 页的作者聚合，不再整块空白。④ 实测番剧 / 电影各 5 次启动、每次 12 部，相邻两批重叠 0，候选池均显示 90 部。
 - **v1.9.4**：推荐不重样 + 四个频道同步换批——① 热门改「跨重启去重」：历史按最近展示时间存 260 条（旧版只有 80 条且不分先后），回填只挑最久没出现的；候选页一次抽 10 页，新内容凑满一屏就停；10 页里独立条目有限（实测约 120 条），新内容不够时再并一份站内排行榜，可选池子抬到 200 条以上。连续 8 次启动实测相邻两批重叠 0/18，144 张卡片零重复（旧版 5 次启动就出现 4 条重复）。历史攒到 200 条才判定「看完一轮」重开，重开时保留上一批做排除项，避免刚看过的又端上来。② 番剧 / 电影 / UP 主三个频道现在进频道就给推荐、每次启动换一批，都带「换一批」；UP 主此前完全没有推荐，现取热门榜作者按近期播放量排序取前 60 位随机 12 位。③ 番剧 / 电影的候选池加上评分门槛（先卡 7.0，不够再退 6.0），榜单尾部 2.x 分的片子不再进推荐位。④ 快捷搜索词不再写死（原来是「流浪地球 / 让子弹飞 / 奥本海默」这种固定三个）：改由本次推荐结果生成，每次启动、每次换一批都跟着变，且点进去一定搜得到。⑤ 修推荐请求比用户搜索晚回来时把搜索结果覆盖掉的问题。
 - **v1.9.3**：推荐改版，每次启动都换一批——① 热门推荐不再固定只读榜单第 1 页（旧实现每次启动是同一屏，且榜单页会随时间整体位移，同一个视频反复出现）：现在每次随机抽 6 个候选页、按「相对已看过的增量」顺序取够 22 条新内容即停，按 bvid / aid 去重后新内容优先、不足才回填看过的；历史只记真正渲染的 20 条、上限 80，连续 5 次启动实测重叠 0 / 0 / 0 / 4。② 番剧与电影原先只有搜索框和静态快捷词，现在进来就是推荐：取 PGC 三日榜（番剧 99 部、电影 48 部）按评分排序成候选池，排除看过的后随机取 12 部，池子不够自动清空历史重来，标题为「为你推荐」、右侧带「换一批」按钮，实测 12 部每次全换、跨启动重叠 0。③ 搜索时按钮隐藏、标题回到「搜索结果」，清空搜索即恢复推荐。

@@ -61,8 +61,38 @@ const zipName = path.join('dist', tag + '-portable.zip');
 fs.rmSync(path.join(root, zipName), { force: true });
 run('zip', ['-qr', path.basename(zipName), unpackedDir], { cwd: path.join(root, 'dist') });
 
+/* 增量补丁：把刚打好的 app.asar 单独发一份，客户端只替换这个文件即可升级，
+ * 不必重下 180MB 安装包（Electron 运行时 / ffmpeg / 原生依赖都不动）。 */
+const asarSrc = path.join(root, 'dist', unpackedDir, 'resources', 'app.asar');
+const patchAsar = path.join('dist', tag + '-app.asar');
+const patchJson = path.join('dist', tag + '-patch.json');
+let patchInfo = null;
+if (fs.existsSync(asarSrc)) {
+  fs.copyFileSync(asarSrc, path.join(root, patchAsar));
+  const asarBytes = fs.statSync(asarSrc).size;
+  const sha256 = require('node:crypto').createHash('sha256')
+    .update(fs.readFileSync(asarSrc)).digest('hex');
+  fs.writeFileSync(path.join(root, patchJson), JSON.stringify({
+    version: pkg.version,
+    arch: arch,
+    file: 'app.asar',
+    size: asarBytes,
+    sha256: sha256,
+    electron: electronVersion,
+    builtAt: new Date().toISOString()
+  }, null, 2) + '\n');
+  patchInfo = { asar: patchAsar, json: patchJson, size: asarBytes, sha256: sha256 };
+} else {
+  console.error('未找到 ' + asarSrc + '，跳过增量补丁产物');
+}
+
 console.log('\n产物：');
-for (const item of [setup, zipName]) {
+for (const item of [setup, zipName, patchAsar, patchJson]) {
   const full = path.join(root, item);
-  if (fs.existsSync(full)) console.log('  ' + item + '  (' + (fs.statSync(full).size / 1024 / 1024).toFixed(0) + 'MB)');
+  if (fs.existsSync(full)) console.log('  ' + item + '  (' + (fs.statSync(full).size / 1024 / 1024).toFixed(1) + 'MB)');
+}
+if (patchInfo) {
+  const saved = 1 - patchInfo.size / Math.max(1, fs.statSync(path.join(root, zipName)).size);
+  console.log('  增量补丁占比：' + (patchInfo.size / 1024 / 1024).toFixed(1) + 'MB，比整包小 ' +
+    (saved * 100).toFixed(1) + '%');
 }

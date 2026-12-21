@@ -685,6 +685,54 @@ const { execFileSync } = require('node:child_process');
     await page.waitForFunction(() => window.biliAPI.getDownloadDir().then(d => !/custom-downloads/.test(d)), null, { timeout: 5000 });
     await page.locator('#settings-close').click();
 
+    // 增量更新：点「检查更新」只给补丁按钮（不重下整包），下载后转成「重启并安装」
+    await page.locator('#settings-btn').click();
+    await page.locator('#settings-panel').waitFor({ state: 'visible', timeout: 5000 });
+    await application.evaluate(({ ipcMain, app }) => {
+      const current = app.getVersion();
+      const bump = current.split('.').map(Number);
+      bump[2] = (bump[2] || 0) + 1;
+      const latest = bump.join('.');
+      ipcMain.removeHandler('bili:update-check');
+      ipcMain.handle('bili:update-check', () => ({
+        ok: true,
+        current: current,
+        latest: latest,
+        newer: true,
+        assets: [
+          { name: 'BiliDownloader-' + latest + '-x64-Setup.exe', size: 188000000, url: 'https://github.com/x/y/releases/download/v' + latest + '/setup.exe' },
+          { name: 'BiliDownloader-' + latest + '-app.asar', size: 4200000, url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' },
+          { name: 'BiliDownloader-' + latest + '-patch.json', size: 400, url: 'https://github.com/x/y/releases/download/v' + latest + '/patch.json' }
+        ],
+        patch: { version: latest, size: 4200000, sha256: 'a'.repeat(64), url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' }
+      }));
+      ipcMain.removeHandler('bili:update-download');
+      ipcMain.handle('bili:update-download', async event => {
+        const wc = event.sender;
+        [0.2, 0.6, 1].forEach((ratio, i) => {
+          setTimeout(() => wc.send('bili:update-progress', { received: 4200000 * ratio, total: 4200000, speed: 5000000 }), 40 * (i + 1));
+        });
+        await new Promise(r => setTimeout(r, 220));
+        return { ok: true, path: '/tmp/app.asar', version: latest };
+      });
+      ipcMain.removeHandler('bili:update-apply');
+      ipcMain.handle('bili:update-apply', () => ({ ok: true, elevated: false }));
+    });
+    await page.locator('#check-update-btn').click();
+    await page.locator('#update-download').waitFor({ state: 'visible', timeout: 8000 });
+    const patchText = await page.locator('#update-download').innerText();
+    assert.match(patchText, /下载更新/, '有增量包时应给增量下载按钮');
+    assert.match(patchText, /4\.0 MB/, '按钮上应标出补丁体积，而不是整包 179MB');
+    assert.match(await page.locator('#update-info').innerText(), /完整安装包/, '仍应保留完整安装包作为兜底');
+    await page.locator('#update-download').click();
+    await page.waitForFunction(() => {
+      const b = document.getElementById('update-download');
+      return b && /重启并安装/.test(b.textContent);
+    }, null, { timeout: 8000 });
+    assert.match(await page.locator('#update-progress').innerText(), /补丁已就绪/, '下载完成后应提示补丁就绪，等待重启');
+    await captureWindow('update-incremental.png');
+    await page.locator('#settings-close').click();
+
     // 番剧频道：进来就有推荐，不用先搜索；标题「为你推荐」，可「换一批」，两批不重复
     await page.locator('.content-tab[data-content="bangumi"]').click();
     await page.locator('#pgc-result-grid .pgc-result-card').first().waitFor({ state: 'visible', timeout: 15000 });

@@ -1,0 +1,113 @@
+/* 增量更新纯函数测试：版本比较、补丁配对、元数据校验、应用脚本生成、安装目录判定 */
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const updater = require('../lib/updater');
+
+test('版本比较：数字段比较而不是字典序', () => {
+  assert.strictEqual(updater.compareVersions('1.9.10', '1.9.9'), 1);
+  assert.strictEqual(updater.compareVersions('1.9.9', '1.9.10'), -1);
+  assert.strictEqual(updater.compareVersions('v1.10.0', '1.9.9'), 1);
+  assert.strictEqual(updater.compareVersions('1.9.5', '1.9.5'), 0);
+  assert.strictEqual(updater.isNewer('1.9.6', '1.9.5'), true);
+  assert.strictEqual(updater.isNewer('1.9.5', '1.9.5'), false);
+  assert.strictEqual(updater.isNewer('1.9.4', '1.9.5'), false);
+});
+
+test('版本号格式校验：拒绝路径注入式的“版本号”', () => {
+  assert.strictEqual(updater.isSafeVersion('1.9.6'), true);
+  assert.strictEqual(updater.isSafeVersion('1.9'), true);
+  assert.strictEqual(updater.isSafeVersion('../../1.9.6'), false);
+  assert.strictEqual(updater.isSafeVersion('1.9.6/../x'), false);
+  assert.strictEqual(updater.isSafeVersion(''), false);
+});
+
+const asset = (name, version) => ({
+  name,
+  size: 1024,
+  browser_download_url: 'https://github.com/o/r/releases/download/v' + version + '/' + name
+});
+
+test('补丁配对：同版本 json + asar 齐全才返回，取最高版本', () => {
+  const assets = [
+    asset('BiliDownloader-1.9.6-app.asar', '1.9.6'),
+    asset('BiliDownloader-1.9.6-patch.json', '1.9.6'),
+    asset('BiliDownloader-1.9.7-app.asar', '1.9.7'),
+    asset('BiliDownloader-1.9.5-app.asar', '1.9.5'),
+    asset('BiliDownloader-1.9.5-patch.json', '1.9.5'),
+    { name: 'BiliDownloader-1.9.6-x64-Setup.exe', browser_download_url: 'https://x/y.exe' }
+  ];
+  const pair = updater.pickPatchAssets(assets);
+  assert.ok(pair);
+  assert.strictEqual(pair.version, '1.9.6', '1.9.7 缺 patch.json，不能当补丁用');
+  assert.match(pair.asar.name, /app\.asar$/);
+  assert.match(pair.meta.name, /patch\.json$/);
+});
+
+test('补丁配对：缺一半或空列表时返回 null（回落到整包）', () => {
+  assert.strictEqual(updater.pickPatchAssets([]), null);
+  assert.strictEqual(updater.pickPatchAssets(null), null);
+  assert.strictEqual(updater.pickPatchAssets([asset('BiliDownloader-1.9.6-app.asar', '1.9.6')]), null);
+  assert.strictEqual(updater.pickPatchAssets([
+    { name: 'BiliDownloader-../../etc-app.asar', browser_download_url: 'https://x/y' },
+    { name: 'BiliDownloader-../../etc-patch.json', browser_download_url: 'https://x/z' }
+  ]), null);
+});
+
+test('元数据校验：sha256 / 大小 / 只允许 app.asar', () => {
+  const good = { version: 'v1.9.6', sha256: 'a'.repeat(64), size: 4096, file: 'app.asar' };
+  const meta = updater.normalizePatchMeta(good);
+  assert.deepStrictEqual(meta, { version: '1.9.6', sha256: 'a'.repeat(64), size: 4096, file: 'app.asar' });
+
+  assert.throws(() => updater.normalizePatchMeta({ ...good, sha256: 'xyz' }), /sha256/);
+  assert.throws(() => updater.normalizePatchMeta({ ...good, size: 0 }), /大小/);
+  assert.throws(() => updater.normalizePatchMeta({ ...good, file: '哔哩下载器.exe' }), /app\.asar/);
+  assert.throws(() => updater.normalizePatchMeta({ ...good, version: '../1.9.6' }), /版本号/);
+});
+
+test('应用脚本：单引号转义，等待旧进程退出再覆盖并重启', () => {
+  const script = updater.buildApplyScript({
+    pid: 1234,
+    stagedAsar: "C:\\Users\\a'b\\AppData\\Local\\x\\app.asar",
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe'
+  });
+  assert.match(script, /\$pid0 = 1234/);
+  assert.match(script, /a''b/, '单引号必须翻倍，避免破坏 PowerShell 字符串');
+  assert.match(script, /Get-Process -Id \$pid0/);
+  assert.match(script, /Copy-Item -LiteralPath \$staged -Destination \$target -Force/);
+  assert.match(script, /Start-Process -FilePath \$exe/);
+  const copyAt = script.indexOf('Copy-Item -LiteralPath \$staged');
+  const waitAt = script.indexOf('Get-Process -Id $pid0');
+  assert.ok(waitAt >= 0 && waitAt < copyAt, '必须等旧进程退出后再覆盖 app.asar');
+
+  assert.throws(() => updater.buildApplyScript({ pid: 0, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /进程号/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar' }), /exePath/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/main.js', exePath: 'c.exe' }), /app\.asar/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/x.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /app\.asar/);
+});
+
+test('sha256File 与安装目录判定', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-upd-'));
+  try {
+    const file = path.join(dir, 'app.asar');
+    fs.writeFileSync(file, 'hello');
+    const sum = await updater.sha256File(file);
+    assert.strictEqual(sum, '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
+
+    assert.strictEqual(updater.isWritableDir(dir), true);
+    const missing = path.join(dir, 'nope');
+    assert.strictEqual(updater.isWritableDir(missing), false, '目录不存在时不能误判为可写');
+
+    const targets = updater.resolveInstallTargets(dir);
+    assert.strictEqual(targets.resources, path.join(dir, 'resources'));
+    assert.strictEqual(targets.targetAsar, path.join(dir, 'resources', 'app.asar'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
