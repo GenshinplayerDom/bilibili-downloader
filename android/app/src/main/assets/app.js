@@ -6456,7 +6456,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.2';
+  var APP_VERSION = '1.10.3';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6560,11 +6560,13 @@
     if (note) note.textContent = T('upPreparing');
     if (window.biliAPI.onUpdateProgress) {
       window.biliAPI.onUpdateProgress(function (p) {
-        if (!note || updatePhase !== 'downloading') return;
+        // 重新渲染后旧节点已脱离文档，必须每次重新取，否则进度停在「准备下载…」
+        var live = document.getElementById('update-progress');
+        if (!live || updatePhase !== 'downloading') return;
         var total = Number(p && p.total) || state.patch.size;
         var pct = total ? Math.min(100, Math.round((Number(p.received) || 0) / total * 100)) : 0;
         var speed = p && p.speed ? (' · ' + fmtMB(p.speed) + '/s') : '';
-        note.textContent = T('upProgress', pct, fmtMB(p && p.received), fmtMB(total)) + speed;
+        live.textContent = T('upProgress', pct, fmtMB(p && p.received), fmtMB(total)) + speed;
       });
     }
     window.biliAPI.updateDownload({ patch: state.patch }).then(function (res) {
@@ -6631,21 +6633,38 @@
     }
     return false;
   }
+  var updateChecking = false;
+  var updateToastedVersion = '';
   function checkUpdate(manual) {
     var infoEl = updateInfo || document.getElementById('update-info');
-    if (manual && infoEl) infoEl.textContent = '正在检查更新…';
+    if (updateChecking) {
+      // 启动自动检查与手动点击可能撞在一起，只保留第一次请求，避免两次结果互相覆盖
+      if (manual && infoEl) infoEl.textContent = T('upChecking');
+      return;
+    }
+    if (manual && infoEl) infoEl.textContent = T('upChecking');
     if (!window.biliAPI || !window.biliAPI.updateCheck) return checkUpdateLegacy(manual);
+    updateChecking = true;
     window.biliAPI.updateCheck().then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || '检查更新失败');
       if (res.newer) {
-        renderUpdateFound(res);
-        showToast('🆕 ' + T('upNewFound', 'v' + res.latest, 'v' + APP_VERSION) + (res.patch ? ' · ' + fmtMB(res.patch.size) : ''), 'warn');
+        // 正在下载 / 安装时只更新状态，不重渲染打断进度
+        if (updatePhase === 'downloading' || updatePhase === 'installing') updateState = res;
+        else renderUpdateFound(res);
+        if (updateToastedVersion !== res.latest) {
+          updateToastedVersion = res.latest;
+          showToast('🆕 ' + T('upNewFound', 'v' + res.latest, 'v' + APP_VERSION) + (res.patch ? ' · ' + fmtMB(res.patch.size) : ''), 'warn');
+        }
       } else if (infoEl) {
-        infoEl.textContent = manual ? '当前已是最新版本 v' + APP_VERSION : infoEl.textContent;
+        infoEl.textContent = manual ? T('upLatest', 'v' + APP_VERSION) : infoEl.textContent;
         if (manual) showToast(T('upLatest', 'v' + APP_VERSION), 'ok');
       }
     }).catch(function (err) {
       if (infoEl && manual) infoEl.textContent = T('upCheckFail', (err && err.message) || '网络错误');
+    }).then(function () {
+      updateChecking = false;
+      // 检查真正跑完才记时间戳：请求失败或刚启动就退出，下次仍会重试
+      try { localStorage.setItem(UPDATE_TS_KEY, String(Date.now())); } catch (e) { }
     });
   }
   var checkUpdateBtn = $('check-update-btn');
@@ -6654,11 +6673,12 @@
   (function () {
     var last = 0;
     try { last = Number(localStorage.getItem(UPDATE_TS_KEY) || 0); } catch (e) { }
-    if (Date.now() - last > 86400000) {
-      try { localStorage.setItem(UPDATE_TS_KEY, String(Date.now())); } catch (e) { }
-      setTimeout(function () { checkUpdate(false); }, 8000);
-    }
+    if (Date.now() - last > 86400000) setTimeout(function () { checkUpdate(false); }, 8000);
   })();
+  // 长开不关的用户也能收到新版本：每 6 小时复查一次（窗口不可见时跳过）
+  setInterval(function () {
+    if (document.visibilityState === 'visible') checkUpdate(false);
+  }, 6 * 3600 * 1000);
 
   // 开源声明：点击 GitHub 仓库链接用系统浏览器打开
   var githubLink = $('github-link');

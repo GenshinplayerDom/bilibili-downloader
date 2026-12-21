@@ -758,10 +758,6 @@ function updateWorkDir() {
   return dir;
 }
 
-function updateTargets() {
-  return updater.resolveInstallTargets(path.dirname(process.execPath));
-}
-
 function registerIpc() {
   ipcHandle('bili:proxy-config', async () => { await proxyStart; return { port: PROXY_PORT, token: proxy.getAccessToken() }; });
   ipcHandle('bili:download-pause', (_, token) => ({ ok: controls.has(token) && controls.get(token).pause() }));

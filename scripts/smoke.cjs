@@ -694,7 +694,7 @@ const { execFileSync } = require('node:child_process');
       const bump = current.split('.').map(Number);
       bump[2] = (bump[2] || 0) + 1;
       const latest = bump.join('.');
-      globalThis.__upd = { download: 0, apply: 0, payload: null };
+      globalThis.__upd = { check: 0, download: 0, apply: 0, payload: null };
 
       // 真跑一次下载：只把 https.get 换成本地数据，验证落盘用的是 app.bin 而不是 app.asar。
       // （以 .asar 结尾的路径在 Electron 里 existsSync 恒为 false、readFileSync 抛 Invalid package）
@@ -712,7 +712,10 @@ const { execFileSync } = require('node:child_process');
       const sha256 = require('crypto').createHash('sha256').update(payload).digest('hex');
 
       ipcMain.removeHandler('bili:update-check');
-      ipcMain.handle('bili:update-check', () => ({
+      ipcMain.handle('bili:update-check', async () => {
+        globalThis.__upd.check += 1;
+        await new Promise(r => setTimeout(r, 300)); // 让两次点击落在同一个请求里
+        return {
         ok: true,
         current: current,
         latest: latest,
@@ -724,7 +727,8 @@ const { execFileSync } = require('node:child_process');
         ],
         releaseUrl: 'https://github.com/x/y/releases/tag/v' + latest,
         patch: { version: latest, size: payload.length, sha256: sha256, url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' }
-      }));
+        };
+      });
       // 注意：不要 removeHandler('bili:update-download')——真实下载处理器要留着跑，
       // 只替换它依赖的 https 传输层
       ipcMain.removeHandler('bili:update-apply');
@@ -735,7 +739,10 @@ const { execFileSync } = require('node:child_process');
       });
     });
     await page.locator('#check-update-btn').click();
+    await page.waitForTimeout(50);
+    await page.locator('#check-update-btn').click(); // 连点两下也只应发一次请求
     await page.locator('#update-download').waitFor({ state: 'visible', timeout: 8000 });
+    assert.equal(await application.evaluate(() => globalThis.__upd.check), 1, '并发检查应去重，只发一次请求');
     const patchText = await page.locator('#update-download').innerText();
     assert.match(patchText, /下载更新/, '有增量包时应给增量下载按钮');
     assert.match(patchText, /\d+\s*(B|KB|MB)/, '按钮上应标出补丁体积');
