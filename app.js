@@ -6456,7 +6456,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.1';
+  var APP_VERSION = '1.10.2';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6470,6 +6470,7 @@
   }
   function fmtMB(bytes) {
     var n = Number(bytes) || 0;
+    if (n < 1024) return n + ' B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
     return (n / 1024 / 1024).toFixed(1) + ' MB';
   }
@@ -6588,7 +6589,8 @@
       if (!r || !r.ok) throw new Error((r && r.error) || '未知错误');
       // 成功时主进程会退出重启，这里不需要再改状态
     }).catch(function (err) {
-      updatePhase = 'failed';
+      // 安装没成（例如在 UAC 里点了「否」）：保留已下好的补丁，允许直接重试
+      updatePhase = updateStaged ? 'ready' : 'failed';
       updateErrKind = 'apply';
       updateErr = (err && err.message) || '未知错误';
       updateUi();

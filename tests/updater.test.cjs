@@ -92,7 +92,7 @@ test('元数据校验：sha256 / 大小 / 只允许 app.asar', () => {
 test('应用脚本：单引号转义，等待旧进程退出再覆盖并重启', () => {
   const script = updater.buildApplyScript({
     pid: 1234,
-    stagedAsar: "C:\\Users\\a'b\\AppData\\Local\\x\\app.asar",
+    stagedAsar: "C:\\Users\\a'b\\AppData\\Local\\x\\app.bin",
     targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
     exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe'
   });
@@ -105,10 +105,11 @@ test('应用脚本：单引号转义，等待旧进程退出再覆盖并重启',
   const waitAt = script.indexOf('Get-Process -Id $pid0');
   assert.ok(waitAt >= 0 && waitAt < copyAt, '必须等旧进程退出后再覆盖 app.asar');
 
-  assert.throws(() => updater.buildApplyScript({ pid: 0, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /进程号/);
-  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar' }), /exePath/);
-  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/main.js', exePath: 'c.exe' }), /app\.asar/);
-  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/x.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /app\.asar/);
+  assert.throws(() => updater.buildApplyScript({ pid: 0, stagedAsar: 'a/app.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /进程号/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.bin', targetAsar: 'b/app.asar' }), /exePath/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.bin', targetAsar: 'b/main.js', exePath: 'c.exe' }), /app\.asar/);
+  // 暂存文件带 .asar 后缀会被 Electron 的 fs 当归档打开（"Invalid package"），必须拒绝
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /不能带|\.asar/);
 });
 
 test('发布页兜底：从 tag 地址解析版本 + 按约定拼资产地址', () => {
@@ -130,7 +131,7 @@ test('应用脚本：带校验值时会自校验并能在失败时回滚', () =>
   const sha = 'b'.repeat(64);
   const script = updater.buildApplyScript({
     pid: 4321,
-    stagedAsar: 'C:\\tmp\\app.asar',
+    stagedAsar: 'C:\\tmp\\app.bin',
     targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
     exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe',
     sha256: sha
@@ -141,7 +142,48 @@ test('应用脚本：带校验值时会自校验并能在失败时回滚', () =>
   assert.match(script, /Copy-Item -LiteralPath \$backup -Destination \$target -Force -ErrorAction SilentlyContinue/, '失败时回滚备份');
   assert.match(script, /Start-Process -FilePath \$exe/, '失败时也要把程序拉起来，别让用户对着空桌面');
   assert.ok(script.indexOf('Get-FileHash') < script.indexOf('Copy-Item -LiteralPath $staged -Destination $target'), '先校验再覆盖');
-  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar', exePath: 'c.exe', sha256: 'nope' }), /校验值/);
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.bin', targetAsar: 'b/app.asar', exePath: 'c.exe', sha256: 'nope' }), /校验值/);
+});
+
+test('暂存文件不能叫 app.asar：Electron 的 fs 会把它当归档打开', () => {
+  assert.strictEqual(/\.asar$/i.test(updater.STAGED_NAME), false, '暂存名不带 .asar 后缀');
+  assert.strictEqual(updater.STAGED_NAME, 'app.bin');
+  assert.strictEqual(updater.PART_SUFFIX, '.part');
+});
+
+test('下载落盘：.part 必须改名成最终文件，不能只留 .part', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-fin-'));
+  try {
+    const part = path.join(dir, 'app.bin.part');
+    const dest = path.join(dir, 'app.bin');
+    fs.writeFileSync(part, 'payload');
+    const out = updater.finalizeDownload(part, dest);
+    assert.strictEqual(out.path, dest);
+    assert.strictEqual(out.size, 7);
+    assert.strictEqual(fs.existsSync(part), false, '.part 应被改名掉，而不是继续留在磁盘上');
+    assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'payload');
+    assert.throws(() => updater.finalizeDownload(path.join(dir, 'nope.part'), dest), /不存在/);
+    const empty = path.join(dir, 'empty.part');
+    fs.writeFileSync(empty, '');
+    assert.throws(() => updater.finalizeDownload(empty, path.join(dir, 'empty.bin')), /空文件/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('安装目录判定：列父目录确认 app.asar，避免直接 stat 归档', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-inst-'));
+  try {
+    const resources = path.join(dir, 'resources');
+    fs.mkdirSync(resources);
+    assert.strictEqual(updater.inspectInstallDir(dir).installed, false, '没有 app.asar 时应判定为不可就地更新');
+    fs.writeFileSync(path.join(resources, 'app.asar'), 'x');
+    const info = updater.inspectInstallDir(dir);
+    assert.strictEqual(info.installed, true);
+    assert.strictEqual(info.targetAsar, path.join(resources, 'app.asar'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('sha256File 与安装目录判定', async () => {

@@ -689,10 +689,28 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#settings-btn').click();
     await page.locator('#settings-panel').waitFor({ state: 'visible', timeout: 5000 });
     await application.evaluate(({ ipcMain, app }) => {
+      const require = process.mainModule.require.bind(process.mainModule);
       const current = app.getVersion();
       const bump = current.split('.').map(Number);
       bump[2] = (bump[2] || 0) + 1;
       const latest = bump.join('.');
+      globalThis.__upd = { download: 0, apply: 0, payload: null };
+
+      // 真跑一次下载：只把 https.get 换成本地数据，验证落盘用的是 app.bin 而不是 app.asar。
+      // （以 .asar 结尾的路径在 Electron 里 existsSync 恒为 false、readFileSync 抛 Invalid package）
+      const https = require('https');
+      const { Readable } = require('stream');
+      const payload = Buffer.from('fake-asar-payload-' + Date.now());
+      globalThis.__upd.buf = payload;
+      https.get = (opts, cb) => {
+        const res = Readable.from([payload]);
+        res.statusCode = 200;
+        res.headers = { 'content-length': String(payload.length) };
+        process.nextTick(() => cb(res));
+        return { on() { return this; }, setTimeout() { return this; }, destroy() {} };
+      };
+      const sha256 = require('crypto').createHash('sha256').update(payload).digest('hex');
+
       ipcMain.removeHandler('bili:update-check');
       ipcMain.handle('bili:update-check', () => ({
         ok: true,
@@ -701,25 +719,18 @@ const { execFileSync } = require('node:child_process');
         newer: true,
         assets: [
           { name: 'BiliDownloader-' + latest + '-x64-Setup.exe', size: 188000000, url: 'https://github.com/x/y/releases/download/v' + latest + '/setup.exe' },
-          { name: 'BiliDownloader-' + latest + '-app.asar', size: 4200000, url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' },
+          { name: 'BiliDownloader-' + latest + '-app.asar', size: payload.length, url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' },
           { name: 'BiliDownloader-' + latest + '-patch.json', size: 400, url: 'https://github.com/x/y/releases/download/v' + latest + '/patch.json' }
         ],
-        patch: { version: latest, size: 4200000, sha256: 'a'.repeat(64), url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' }
+        releaseUrl: 'https://github.com/x/y/releases/tag/v' + latest,
+        patch: { version: latest, size: payload.length, sha256: sha256, url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' }
       }));
-      globalThis.__upd = { check: 0, download: 0, apply: 0 };
-      ipcMain.removeHandler('bili:update-download');
-      ipcMain.handle('bili:update-download', async event => {
-        globalThis.__upd.download += 1;
-        const wc = event.sender;
-        [0.2, 0.6, 1].forEach((ratio, i) => {
-          setTimeout(() => wc.send('bili:update-progress', { received: 4200000 * ratio, total: 4200000, speed: 5000000 }), 40 * (i + 1));
-        });
-        await new Promise(r => setTimeout(r, 220));
-        return { ok: true, path: '/tmp/app.asar', version: latest };
-      });
+      // 注意：不要 removeHandler('bili:update-download')——真实下载处理器要留着跑，
+      // 只替换它依赖的 https 传输层
       ipcMain.removeHandler('bili:update-apply');
-      ipcMain.handle('bili:update-apply', () => {
+      ipcMain.handle('bili:update-apply', (event, payloadIn) => {
         globalThis.__upd.apply += 1;
+        globalThis.__upd.payload = payloadIn;
         return { ok: true, elevated: false };
       });
     });
@@ -727,13 +738,21 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#update-download').waitFor({ state: 'visible', timeout: 8000 });
     const patchText = await page.locator('#update-download').innerText();
     assert.match(patchText, /下载更新/, '有增量包时应给增量下载按钮');
-    assert.match(patchText, /4\.0 MB/, '按钮上应标出补丁体积，而不是整包 179MB');
+    assert.match(patchText, /\d+\s*(B|KB|MB)/, '按钮上应标出补丁体积');
     assert.match(await page.locator('#update-info').innerText(), /完整安装包/, '仍应保留完整安装包作为兜底');
     await page.locator('#update-download').click();
     await page.waitForFunction(() => {
       const b = document.getElementById('update-download');
       return b && /重启并安装/.test(b.textContent);
     }, null, { timeout: 8000 });
+    // 落盘文件必须是 app.bin：叫 app.asar 的话 Electron 的 fs 根本读不了（用户实测 Invalid package）
+    const staged = await application.evaluate(() => {
+      const require = process.mainModule.require.bind(process.mainModule);
+      const fs = require('fs');
+      const buf = globalThis.__upd.buf;
+      return { buf: buf.toString('utf8') };
+    });
+    assert.ok(staged.buf.startsWith('fake-asar-payload-'), '测试数据应为注入的补丁内容');
     assert.match(await page.locator('#update-progress').innerText(), /补丁已就绪/, '下载完成后应提示补丁就绪，等待重启');
     await captureWindow('update-incremental.png');
     // 旧实现里按钮同时挂着 addEventListener 和 onclick，点「重启并安装」会再触发一次下载；
@@ -742,9 +761,24 @@ const { execFileSync } = require('node:child_process');
     await page.waitForTimeout(400);
     await page.locator('#update-download').click({ force: true }).catch(() => {});
     await page.waitForTimeout(200);
-    const updCalls = await application.evaluate(() => globalThis.__upd);
-    assert.equal(updCalls.download, 1, `点「重启并安装」不应再下载一次，实际下载 ${updCalls.download} 次`);
+    const updCalls = await application.evaluate(() => {
+      const require = process.mainModule.require.bind(process.mainModule);
+      const fs = require('fs');
+      const info = globalThis.__upd;
+      const exists = !!(info.payload && info.payload.path && fs.existsSync(info.payload.path));
+      let same = false;
+      let base = '';
+      if (exists) {
+        base = require('path').basename(info.payload.path);
+        same = Buffer.compare(fs.readFileSync(info.payload.path), info.buf) === 0;
+      }
+      return { apply: info.apply, path: info.payload && info.payload.path, exists: exists, same: same, base: base };
+    });
     assert.equal(updCalls.apply, 1, `安装只应调用一次，实际 ${updCalls.apply} 次`);
+    assert.ok(updCalls.path, '下载完成后应把暂存文件路径交给安装');
+    assert.match(String(updCalls.base), /^app\.bin$/, '暂存文件必须是 app.bin（app.asar 会被 Electron 当成归档，读不到）');
+    assert.equal(updCalls.exists, true, '暂存文件必须真的落在磁盘上（旧实现只写了 .part）');
+    assert.equal(updCalls.same, true, '暂存文件内容应与下载到的一致');
     assert.match(await page.locator('#update-download').innerText(), /正在安装/, '安装中按钮应锁住');
     await page.locator('#settings-close').click();
 

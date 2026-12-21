@@ -718,13 +718,14 @@ function updateDownload(url, dest, total, onProgress) {
     updateRequest(url).then(res => {
       const expected = Number(res.headers['content-length']) || Number(total) || 0;
       let received = 0;
-      const out = fs.createWriteStream(dest + '.part');
+      const part = dest + updater.PART_SUFFIX;
+      const out = fs.createWriteStream(part);
       let failed = false;
       const fail = err => {
         if (failed) return;
         failed = true;
         out.destroy();
-        try { fs.unlinkSync(dest + '.part'); } catch (_) {}
+        try { fs.unlinkSync(part); } catch (_) {}
         reject(err);
       };
       res.on('data', chunk => {
@@ -737,7 +738,14 @@ function updateDownload(url, dest, total, onProgress) {
       out.on('finish', () => {
         if (failed) return;
         if (expected && received !== expected) return fail(new Error('补丁下载不完整'));
-        out.close(() => resolve({ received: received, total: expected }));
+        out.close(() => {
+          if (failed) return;
+          try {
+            // 必须真正落到 dest：早期版本只写了 .part 就当成完成（用户实测报 Invalid package）
+            const fin = updater.finalizeDownload(part, dest);
+            resolve({ received: received, total: expected, size: fin.size });
+          } catch (e) { fail(e); }
+        });
       });
       res.pipe(out);
     }).catch(reject);
@@ -1096,7 +1104,7 @@ function registerIpc() {
       }
       const dir = path.join(root, info.version);
       fs.mkdirSync(dir, { recursive: true });
-      const dest = path.join(dir, 'app.asar');
+      const dest = path.join(dir, updater.STAGED_NAME);
       updateJob = { version: info.version };
       const started = Date.now();
       let lastSent = 0;
@@ -1125,14 +1133,16 @@ function registerIpc() {
       const info = payload || {};
       const root = path.resolve(updateWorkDir());
       const staged = path.resolve(String(info.path || ''));
-      // 只允许安装自己下到 update 目录里的 app.asar，避免渲染层指到任意文件
-      if (!staged.startsWith(root + path.sep) || !/app\.asar$/i.test(staged)) {
+      // 只允许安装自己下到 update 目录里的暂存文件；带 .asar 后缀的路径会被 Electron
+      // 的 fs 当成归档打开（"Invalid package"），也要拒掉
+      if (!staged.startsWith(root + path.sep) || /\.asar$/i.test(staged)) {
         throw new Error('待安装补丁不合法');
       }
       if (!fs.existsSync(staged)) throw new Error('补丁文件已不存在，请重新下载');
-      const targets = updateTargets();
-      if (!fs.existsSync(targets.targetAsar)) {
-        throw new Error('当前不是安装版目录，无法就地更新（请使用完整安装包）');
+      // 不能用 fs.existsSync(targetAsar)：那会把 app.asar 当归档打开并抛 Invalid package
+      const targets = updater.inspectInstallDir(path.dirname(process.execPath));
+      if (!targets.installed) {
+        throw new Error('当前目录里找不到 resources/app.asar，无法就地更新（请使用完整安装包）');
       }
       if (info.sha256) {
         const actual = await updater.sha256File(staged);
@@ -1152,15 +1162,25 @@ function registerIpc() {
       const writable = updater.isWritableDir(targets.resources);
       if (writable) {
         childProcess.spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      } else {
-        // Program Files 下需要管理员权限：由 UAC 弹窗确认后再替换
-        const inner = args.map(a => "'" + String(a).replace(/'/g, "''") + "'").join(',');
-        childProcess.spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-          'Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList ' + inner
-        ], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        setTimeout(function () { app.quit(); }, 300);
+        return { ok: true, elevated: false };
+      }
+      // Program Files 下要管理员权限：拉起 UAC，并等用户做完决定再退出。
+      // 用户点「否」时 PowerShell 会以非 0 退出，这里把结果回给界面，保持当前版本不变。
+      const inner = args.map(a => "'" + String(a).replace(/'/g, "''") + "'").join(',');
+      const launch = 'try { Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ' + inner +
+        ' -ErrorAction Stop } catch { exit 1223 }';
+      const code = await new Promise(function (resolve) {
+        const child = childProcess.spawn('powershell.exe', ['-NoProfile', '-Command', launch], { windowsHide: true, stdio: 'ignore' });
+        const timer = setTimeout(function () { try { child.kill(); } catch (e) {} resolve(-1); }, 60000);
+        child.on('error', function () { clearTimeout(timer); resolve(-1); });
+        child.on('close', function (c) { clearTimeout(timer); resolve(c); });
+      });
+      if (code !== 0) {
+        throw new Error(code === 1223 ? '已取消管理员授权，当前版本没有改动' : '无法启动安装程序，请改用完整安装包');
       }
       setTimeout(function () { app.quit(); }, 300);
-      return { ok: true, elevated: !writable };
+      return { ok: true, elevated: true };
     } catch (e) {
       return { ok: false, error: e.message || '安装失败' };
     }
