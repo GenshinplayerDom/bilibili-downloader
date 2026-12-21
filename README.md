@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.4-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.5-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.4**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.5**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.4](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.4)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.5](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.5)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.4-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.2/BiliDownloader-1.10.4-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.4-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.4/BiliDownloader-1.10.4-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.4-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.4/BiliDownloader-1.10.4-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.4-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.4/BiliDownloader-1.10.4-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.5-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.2/BiliDownloader-1.10.5-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.5-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.5/BiliDownloader-1.10.5-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.5-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.5/BiliDownloader-1.10.5-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.5-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.5/BiliDownloader-1.10.5-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.4 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.5 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -242,6 +242,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.5**：重试回归调度器 + 直链缓存按服务端到期时间失效——① 修「重试绕开并发上限」：主任务区和队列卡片的「重试」原先直接 `runTaskByType`，达到并发上限时仍然立刻开跑，实际并发数会超出设置（内存与 B 站风控都受影响），批量失败后逐个重试尤其明显；现在重试与首次下载走同一个调度器，满了就排队。② 修「放置两小时再点下载直接 403」：下载地址缓存原来按固定 6 小时有效，而 B 站直链实际约 2 小时过期，缓存一过就是一连串 403，用户只能手动点重试；现在优先读 `playurl` 返回的 `deadline`（权威到期时刻，留 60 秒余量），没有 `deadline` 的旧条目退回 90 分钟，勾了「锁定缓存」也仍然按 `deadline` 失效。③ 批量面板里改的清晰度 / 编码 / 音频格式 / 线程数现在会一并写进偏好，不再出现「批量里设了 16 线程，下次启动又变回 8」。④ 回归：单测 48 项与整条冒烟（含重试用例）全过。
 - **v1.10.4**：下载偏好记忆 + 设置导入导出补全 + 并发上限即时补位——① 以前只有主题 / 语言 / 限速 / 格式 / 并发数会被记住，清晰度、编码、音频格式与码率、线程数每次重启都回到默认，用户设好的 4K + 16 线程等于白设；现在五项都落在 `localStorage`，启动即恢复，首次解析就按上次的清晰度填表（不再先显示 720P 再手动改）。② 「导出设置」原来只导出 8 项，换机器后下载偏好全丢：现在带上清晰度 / 编码 / 音频格式 / 码率 / 线程数 / 并发上限 / 搜索每页数，导入时逐项校验并只在选项存在时落地，越界值走同一套 clamp。③ 修「导入了代理方式，界面显示改了但下载还走旧代理」：代理模式是主进程按值切换的，直接赋值不会触发 `change`，现在导入时显式派发一次。④ 修「把同时下载数从 2 调到 12，队列里剩下的一直不动」：`applyMaxConcurrent` 改完上限从未唤醒调度器，排队任务要等某个正在下的任务结束才补位；现在上限调高且队列非空时立即 `pumpQueue()`。⑤ 回归：冒烟测试新增「改编码 / 线程 / 音频格式 / 码率 → 重载 → 四项仍在，且 mp3 时音质行可见」的断言。
 - **v1.10.3**：更新面板的时序与并发加固——① 修「切了界面语言 / 正在下载时又点了检查更新，进度条就停在『准备下载…』」：进度回调里原来捕获的是首次渲染出来的那个进度节点，面板一重渲染，节点已脱离文档，后续字节数全写进了不存在的地方；现在每次回调用 `getElementById` 重新取节点，重渲染后进度照常跳动。② 检查更新加并发去重：启动 8 秒后的自动检查与用户手动点击可能撞在一起，两个响应回来先后不定，后到的旧结果会把新结果覆盖掉；现在同一时刻只允许一个检查在飞，第二次点击只显示「正在检查更新…」。③ 修「检查过一次失败，之后 24 小时都不再检查」：原来在发出请求**之前**就把时间戳写进 localStorage，请求超时或刚启动就退出等于白白锁掉一天；改为请求真正跑完才记，失败下次仍会重试。④ 应用长时间不关也能收到新版本：除启动检查外，每 6 小时复查一次（窗口最小化或隐藏时跳过），同一个版本只弹一次提示。⑤ 手动检查的「正在检查更新…」原来写死中文，切英文界面也还是中文，改用语言包；顺手删掉主进程里已被 `inspectInstallDir()` 取代的死函数 `updateTargets()`。⑥ 回归：冒烟测试新增一条断言——连点两下「检查更新」只应发出一次请求（mock 里故意延迟 300 ms 制造重叠）。
 - **v1.10.2**：修「点下载更新就报 `Invalid package`」——① 根因有两个，叠在一起：下载只写了 `app.asar.part` 却从没改名成 `app.asar`，随后校验读的是不存在的文件；更要命的是 Electron 的 fs 会把**以 `.asar` 结尾的路径当成归档包**去打开，实测 `fs.existsSync('x.asar')` 即使文件存在也返回 `false`，`readFileSync` / `statSync` 直接抛 `Invalid package <path>`，所以光改名仍然读不了。现在暂存文件改叫 `app.bin`（`.part` 写完原子改名），校验、安装全程不再碰 `.asar` 名义的本地路径。② 顺带修掉 `update-apply` 里对 `resources/app.asar` 的 `existsSync` 判断——同一个陷阱会让它在真机上误报「找不到 app.asar」，改为列父目录确认条目。③ 取消 UAC 不再静默关窗：提权改为等用户做完决定，点「否」直接提示「已取消管理员授权，当前版本没有改动」，补丁保留可直接重试。④ 补丁体积小于 1 KB 时显示 `38 B` 而不是 `0 KB`。⑤ 回归：单测 14 项（新增 `.part` 原子改名、暂存名不能带 `.asar`、安装目录列目录判定），冒烟测试改成**真跑一次下载落盘**（只替换 https 传输层），断言暂存文件是 `app.bin`、内容与下载一致、安装只调用一次——1.10.0/1.10.1 的用户需要装一次本次整包，之后才能走增量更新。

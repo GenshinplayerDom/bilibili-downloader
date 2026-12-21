@@ -2727,7 +2727,9 @@
    * 首次下载获取直链后缓存（6 小时有效），后续下载自动复用；
    * 设置页可清除全部 / 重新获取当前视频地址。
    */
-  var DL_CACHE_TTL = 6 * 3600e3;
+  // 直链默认有效期约 2 小时（B 站会在 playurl 里给出 deadline），这里额外兜一层 90 分钟，
+  // 旧版按 6 小时缓存，放置两小时后再点下载必然 403，用户只能手动重试。
+  var DL_CACHE_TTL = 90 * 60e3;
   var dlCache = loadDlCache();
   function loadDlCache() {
     try { return JSON.parse(localStorage.getItem('bili_dl_cache') || '{}'); }
@@ -2742,7 +2744,11 @@
   }
   function getDlCache(key) {
     var e = dlCache[key];
-    if (e && Date.now() - e.t < DL_CACHE_TTL) return e;
+    if (!e) return null;
+    // deadline 是服务端给的权威到期时刻（unix 秒），比固定 TTL 可靠；无 deadline 的旧缓存退回 TTL
+    var deadline = Number(e.deadline) || 0;
+    if (deadline && Date.now() / 1000 >= deadline - 60) return null;
+    if (Date.now() - e.t < DL_CACHE_TTL) return e;
     return null;
   }
   function setDlCache(key, entry) {
@@ -3888,7 +3894,9 @@
       var prefix = t.source.bvid + ':' + t.source.cid + ':';
       Object.keys(dlCache).forEach(function (key) { if (key.indexOf(prefix) === 0) delete dlCache[key]; });
       saveDlCache(); updateDlCacheCount();
-      runTaskByType(retry);
+      // v1.10.5：重试也必须排进调度器。旧实现直接 runTaskByType，达到并发上限时
+      // 仍然立刻开跑，实际并发数会超出设置（内存与 B 站风控都受影响）。
+      queueTask(retry, function () { runTaskByType(retry); });
     });
     tasksList.appendChild(card);
     // 注册到全局任务列表（进度事件 / 状态遍历依赖此数组）
@@ -4079,7 +4087,8 @@
         var prefix = t.source.bvid + ':' + t.source.cid + ':';
         Object.keys(dlCache).forEach(function (key) { if (key.indexOf(prefix) === 0) delete dlCache[key]; });
         saveDlCache(); updateDlCacheCount();
-        runTaskByType(retry);
+        // v1.10.5：与主任务区一致，重试同样受并发上限约束
+        queueTask(retry, function () { runTaskByType(retry); });
       });
       t._q.retry = retryBtn;
       // 队列「继续下载」：暂停 / 重启待继续任务一键恢复
@@ -4436,6 +4445,7 @@
             codecs: pick.video.codecs || '',
             usedCodec: pick.codec || '',
             size: (pick.video.size || 0) + (pick.audio ? (pick.audio.size || 0) : 0),
+            deadline: Number(data.deadline) || 0,
             t: Date.now()
           };
           setDlCache(dashKey, entry);
@@ -4566,6 +4576,7 @@
           quality: data.quality || 0,
           qualityName: qnName(data.quality || 0) || ('档位 ' + (data.quality || 0)),
           degraded: !!data._degraded,
+          deadline: Number(data.deadline) || 0,
           t: Date.now()
         };
         setDlCache(cacheKey, entry);
@@ -4711,6 +4722,7 @@
           size: 0,
           bandwidth: best.bandwidth || 0,
           bandwidthName: ((best.bandwidth || 0) / 1000 | 0) + 'k',
+          deadline: Number(data.deadline) || 0,
           t: Date.now()
         };
         setDlCache(cacheKey, entry);
@@ -5756,7 +5768,7 @@
   }
   if (cacheLock) {
     cacheLock.addEventListener('change', function () {
-      DL_CACHE_TTL = cacheLock.checked ? Infinity : 6 * 3600e3;
+      DL_CACHE_TTL = cacheLock.checked ? Infinity : 90 * 60e3;
       try { localStorage.setItem('bili_cache_lock', cacheLock.checked ? '1' : '0'); } catch (e) { }
       showToast(cacheLock.checked ? '✅ 地址缓存已锁定' : '缓存恢复 6 小时过期', 'ok');
     });
@@ -5989,6 +6001,13 @@
     if (batchAq && aqSelect) aqSelect.value = batchAq.value;
     if (batchThread && threadSelect) threadSelect.value = batchThread.value;
     if (batchFmt && fmtSelect) fmtSelect.value = batchFmt.value;
+    // 这几个值刚被批量面板覆盖成全局设置，偏好也要一起落盘，
+    // 否则批量里设的 16 线程 / H.265 到下次启动又变回默认（与主面板不一致）
+    savePref('qn', qnSelect.value);
+    savePref('enc', encSelect.value);
+    savePref('af', afSelect.value);
+    savePref('aq', aqSelect.value);
+    savePref('threads', threadSelect.value);
     // 类型 seg 同步
     typeSeg.querySelectorAll('.seg-btn').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-type') === type);
@@ -6498,7 +6517,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.4';
+  var APP_VERSION = '1.10.5';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6770,7 +6789,7 @@
         }
         if (cacheLock && typeof s.cacheLock === 'boolean') {
           cacheLock.checked = s.cacheLock;
-          DL_CACHE_TTL = s.cacheLock ? Infinity : 6 * 3600e3;
+          DL_CACHE_TTL = s.cacheLock ? Infinity : 90 * 60e3;
           try { localStorage.setItem('bili_cache_lock', s.cacheLock ? '1' : '0'); } catch (e) { }
         }
         showToast('✅ 设置已导入', 'ok');
