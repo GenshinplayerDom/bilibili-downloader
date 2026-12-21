@@ -946,6 +946,12 @@
   }
 
   /* ---------- 链接解析 ---------- */
+  /** 从链接里取分 P 序号（?p=3 / &p=3），只认 1 起的正整数；取不到返回 0 */
+  function pageParamOf(text) {
+    var m = String(text || '').match(/[?&]p=(\d+)/i);
+    var n = m ? Number(m[1]) : 0;
+    return n > 0 && n < 10000 ? n : 0;
+  }
   function parseLink(text) {
     text = String(text || '').trim()
       .replace(/[“”"'‘’《》<>【】]/g, '');
@@ -967,10 +973,11 @@
     }
     m = text.match(/medialist\/(?:play|detail)\/ml(\d+)/i);
     if (m) return { kind: 'collection', sid: m[1], mid: '', medialist: true };
+    // 分 P 链接（?p=3）要带上集数：旧实现把 p 丢掉，粘 P3 的链接永远解析成 P1
     m = text.match(/BV[0-9A-Za-z]{10}/);
-    if (m) return { kind: 'video', bvid: m[0] };
+    if (m) return { kind: 'video', bvid: m[0], pageIndex: pageParamOf(text) };
     m = text.match(/(?:^|[^A-Za-z0-9])(?:av|AV)(\d+)/);
-    if (m) return { kind: 'video', aid: m[1] };
+    if (m) return { kind: 'video', aid: m[1], pageIndex: pageParamOf(text) };
     if (/b23\.tv/i.test(text)) {
       var urlMatch = text.match(/https?:\/\/[^\s]+/);
       return { kind: 'short', url: urlMatch ? urlMatch[0] : 'https://' + text.trim() };
@@ -1078,23 +1085,30 @@
         renderCollection(data);
       } else {
         // 单个视频链接只展示该视频本身，不扩展视频内其他合集/自动播放链接
+        var vPages = (data.pages && data.pages.length) ? data.pages : [{ cid: data.cid, page: 1, part: data.title, duration: data.duration }];
+        // 链接带 ?p=N 时直接落到那一 P：cid / 时长都必须换成分 P 自己的，
+        // 否则标题显示 P3、实际下的却是 P1 的流
+        var wantIdx = Math.max(0, (Number(res.p.pageIndex) || 1) - 1);
+        var pageIdx = Math.min(wantIdx, vPages.length - 1);
+        var chosenPage = vPages[pageIdx] || vPages[0];
         current = {
           kind: 'video',
           bvid: data.bvid,
           aid: data.aid,
-          cid: data.cid,
+          cid: (chosenPage && chosenPage.cid) || data.cid,
           title: data.title,
           pic: fixCover(data.pic),
           up: data.owner ? data.owner.name : '',
-          duration: data.duration || 0,
+          duration: (chosenPage && chosenPage.duration) || data.duration || 0,
           stat: data.stat || {},
           pubdate: data.pubdate || 0,
-          pages: (data.pages && data.pages.length) ? data.pages : [{ cid: data.cid, page: 1, part: data.title, duration: data.duration }],
-          pageIndex: 0,
+          pages: vPages,
+          pageIndex: pageIdx,
           degraded: !!data.degraded,
           upower: !!(data.is_upower_exclusive || (data.argue_info && data.argue_info.text))
         };
         renderCurrent();
+        if (wantIdx > 0 && pageIdx !== wantIdx) setNote('warn', '链接里的 P' + (wantIdx + 1) + ' 不存在，已选择 P' + (pageIdx + 1));
         if (current.upower) setNote('warn', '该视频为充电专属内容，需先为 UP 主充电且登录账号具备观看权限才能下载');
         // 异步探测服务端可用清晰度（不阻塞信息展示；失败时保持全档可选）
         probeAcceptQuality().then(fillQnOptions);
@@ -1701,7 +1715,7 @@
       current.pages.forEach(function (p, i) {
         var chip = document.createElement('button');
         chip.type = 'button';
-        chip.className = 'page-chip' + (i === 0 ? ' active' : '');
+        chip.className = 'page-chip' + (i === (current.pageIndex || 0) ? ' active' : '');
         chip.innerHTML = '<span class="page-part">P' + escHtml(p.page) + ' · ' + escHtml(p.part) + '</span>' +
           '<span class="page-dur">' + fmtDur(p.duration || 0) + '</span>';
         chip.addEventListener('click', function () { selectPage(i); });
@@ -6544,7 +6558,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.6';
+  var APP_VERSION = '1.10.7';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

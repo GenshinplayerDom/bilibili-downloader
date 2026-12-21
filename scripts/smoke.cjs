@@ -192,6 +192,23 @@ const { execFileSync } = require('node:child_process');
     await page.locator('#result').waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await page.locator('.page-chip img').count(), 0);
     assert.equal(await page.evaluate(() => !!window.injected), false);
+
+    // v1.10.7：分 P 链接必须落到那一 P。旧实现把 ?p= 丢掉，粘 P2 的链接永远给 P1，
+    // 用户以为下的是第二集，实际下的是第一集。
+    await page.locator('#url-input').fill('https://www.bilibili.com/video/BV1xx411c7mD?p=2');
+    await page.locator('#url-input').press('Enter');
+    await page.waitForFunction(() => {
+      const chip = document.querySelector('#pages-list .page-chip.active');
+      return !!(chip && /P2/.test(chip.textContent));
+    }, null, { timeout: 10000 });
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#pages-list .page-chip.active').length), 1, '分 P 选中态只能有一个');
+    // 回到普通链接，后续下载用例仍从 P1 开始
+    await page.locator('#url-input').fill('BV1xx411c7mD');
+    await page.locator('#url-input').press('Enter');
+    await page.waitForFunction(() => {
+      const chip = document.querySelector('#pages-list .page-chip.active');
+      return !!(chip && /P1/.test(chip.textContent));
+    }, null, { timeout: 10000 });
     // 下载任务统一进入右下角队列；冒烟测试需要显式打开浮层才能操作任务按钮。
     const queueCards = () => page.locator('#queue-list .task-card');
     const openQueue = async () => {
@@ -875,7 +892,7 @@ const { execFileSync } = require('node:child_process');
     // 切成音频类型时，MP3 音质行必须跟着保存的格式显示，否则用户看不到自己存的码率
     await page.evaluate(() => document.querySelector('#type-seg [data-type="audio"]').click());
     assert.equal(await page.evaluate(() => document.getElementById('opt-aq').hidden), false, '音频格式为 mp3 时音质行应显示');
-    console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
+    console.log('PASS: Electron launch, safe title rendering, multi-part link routing, pause/resume, task preservation, collision protection, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
     throw error;
