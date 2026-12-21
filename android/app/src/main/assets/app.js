@@ -2334,7 +2334,8 @@
     }
     if (!qnSelect) return;
     var aq = (current && Array.isArray(current.acceptQuality) && current.acceptQuality.length) ? current.acceptQuality : null;
-    var prev = qnSelect.value;
+    // 没选过时沿用上次保存的清晰度（首次解析就带上用户偏好，而不是回到默认 720P）
+    var prev = qnSelect.value || readPref('qn');
     qnSelect.innerHTML = '';
     var table = (current && current.kind === 'bangumi') ? PGC_QNS : QNS;
     table.forEach(function (q) {
@@ -5137,10 +5138,38 @@
   });
   afSelect.addEventListener('change', function () {
     optAq.hidden = afSelect.value !== 'mp3';
+    savePref('af', afSelect.value);
     updateDlSize();
   });
-  if (qnSelect) qnSelect.addEventListener('change', updateDlSize);
-  if (aqSelect) aqSelect.addEventListener('change', updateDlSize);
+  // v1.10.4：下载偏好跨重启保留。旧版只记主题 / 语言 / 限速 / 格式 / 并发，清晰度、编码、
+  // 音频格式与线程数每次重启都回到默认，用户设好的 4K + 16 线程等于白设。
+  var PREF_KEYS = { qn: 'bili_qn', enc: 'bili_enc', af: 'bili_af', aq: 'bili_aq', threads: 'bili_threads' };
+  function savePref(key, value) {
+    try { localStorage.setItem(PREF_KEYS[key] || ('bili_' + key), String(value)); } catch (e) { }
+  }
+  function readPref(key) {
+    try { return localStorage.getItem(PREF_KEYS[key] || ('bili_' + key)) || ''; } catch (e) { return ''; }
+  }
+  function setSelectValue(sel, value) {
+    if (!sel || value === undefined || value === null || value === '') return false;
+    var has = Array.prototype.some.call(sel.options, function (o) { return o.value === String(value); });
+    if (!has) return false;
+    sel.value = String(value);
+    return true;
+  }
+  function restoreDownloadPrefs() {
+    try {
+      setSelectValue(encSelect, readPref('enc'));
+      if (setSelectValue(afSelect, readPref('af')) && optAq) optAq.hidden = afSelect.value !== 'mp3';
+      setSelectValue(aqSelect, readPref('aq'));
+      setSelectValue(threadSelect, readPref('threads'));
+      updateDlSize();
+    } catch (e) { }
+  }
+  if (qnSelect) qnSelect.addEventListener('change', function () { savePref('qn', qnSelect.value); updateDlSize(); });
+  if (encSelect) encSelect.addEventListener('change', function () { savePref('enc', encSelect.value); });
+  if (threadSelect) threadSelect.addEventListener('change', function () { savePref('threads', threadSelect.value); });
+  if (aqSelect) aqSelect.addEventListener('change', function () { savePref('aq', aqSelect.value); updateDlSize(); });
   if (IS_ANDROID && optEnc) optEnc.hidden = true;
 
   var QNS = [[120, '4K 超清'], [112, '1080P 高码率'], [80, '1080P 高清'], [64, '720P 高清'], [32, '480P 清晰'], [16, '360P 流畅']];
@@ -5658,6 +5687,7 @@
       if (th2 && themeSelect) { themeSelect.value = th2; applyTheme(th2); }
       else applyTheme(currentThemeMode());
       if (themeToggleBtn) updateThemeToggleUI(currentThemeMode());
+      restoreDownloadPrefs();
     } catch (e) { }
   }
   // 主页面外观切换按钮（太阳=浅色，月亮=深色，点击切换形态并变色）
@@ -6215,6 +6245,7 @@
 
   /* ---------- v1.4：同时下载数上限（设置） ---------- */
   function applyMaxConcurrent(v) {
+    var before = maxConcurrent;
     maxConcurrent = Math.max(1, Math.min(16, Number(v) || 8));
     if (maxConcurrentSelect) maxConcurrentSelect.value = String(maxConcurrent);
     if (concNote) {
@@ -6223,6 +6254,9 @@
       concNote.textContent = T('concNote', maxConcurrent, maxConcurrent) +
         (mem ? T('concNoteHint', mem, suggest) : '');
     }
+    // 上限调高后必须立刻补位：否则排队中的任务要等某个正在下的任务结束才动，
+    // 用户看到的是「上限改成 12 了，可队列里还是只有原来那几条在跑」。
+    if (maxConcurrent > before && taskQueue.length && typeof pumpQueue === 'function') pumpQueue();
   }
   try {
     var savedConc = Number(localStorage.getItem('bili_max_concurrent') || 8);
@@ -6430,15 +6464,23 @@
 
   /* ---------- v1.2：设置导出 / 导入（功能12） ---------- */
   function collectSettings() {
+    // v1.10.4：把下载偏好也带上（旧版只导出 8 项，换机器后清晰度、编码、音频、线程全部丢失）
     return {
+      version: APP_VERSION,
       proxyMode: proxyModeSelect ? proxyModeSelect.value : '',
       customProxy: customProxyInput ? customProxyInput.value : '',
       threads: threadSelect ? threadSelect.value : '',
       fmt: fmtSelect ? fmtSelect.value : '',
+      qn: qnSelect ? qnSelect.value : '',
+      enc: encSelect ? encSelect.value : '',
+      af: afSelect ? afSelect.value : '',
+      aq: aqSelect ? aqSelect.value : '',
       lang: langSelect ? langSelect.value : '',
       theme: currentThemeMode(),
       rateKbps: rateLimitInput ? rateLimitInput.value : '',
-      cacheLock: cacheLock ? cacheLock.checked : false
+      cacheLock: cacheLock ? cacheLock.checked : false,
+      maxConcurrent: String(maxConcurrent),
+      searchPageSize: searchPageSizeSelect ? searchPageSizeSelect.value : ''
     };
   }
   if (setExport) {
@@ -6456,7 +6498,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.3';
+  var APP_VERSION = '1.10.4';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6698,9 +6740,26 @@
     setImport.addEventListener('click', function () {
       var apply = function (s) {
         if (!s) return;
-        if (proxyModeSelect && s.proxyMode) proxyModeSelect.value = s.proxyMode;
-        if (customProxyInput && s.customProxy) customProxyInput.value = s.customProxy;
-        if (threadSelect && s.threads) threadSelect.value = s.threads;
+        // 代理方式不是普通表单值：主进程按它切换代理，赋值不会触发 change，
+        // 旧版导入后界面显示改了、实际下载仍走旧代理，必须显式派发一次。
+        if (proxyModeSelect && s.proxyMode && proxyModeSelect.value !== s.proxyMode) {
+          proxyModeSelect.value = s.proxyMode;
+          proxyModeSelect.dispatchEvent(new Event('change'));
+        }
+        if (customProxyInput && s.customProxy) {
+          customProxyInput.value = s.customProxy;
+          customProxyInput.dispatchEvent(new Event('change'));
+        }
+        if (setSelectValue(threadSelect, s.threads)) savePref('threads', threadSelect.value);
+        // 清晰度选项随解析结果重建，导入时可能还没有选项：无论能否立即选中都先记下来
+        if (s.qn) { savePref('qn', s.qn); setSelectValue(qnSelect, s.qn); }
+        if (setSelectValue(encSelect, s.enc)) savePref('enc', encSelect.value);
+        if (setSelectValue(afSelect, s.af) && optAq) { optAq.hidden = afSelect.value !== 'mp3'; savePref('af', afSelect.value); }
+        if (setSelectValue(aqSelect, s.aq)) savePref('aq', aqSelect.value);
+        if (s.maxConcurrent) applyMaxConcurrent(s.maxConcurrent);
+        if (searchPageSizeSelect && setSelectValue(searchPageSizeSelect, s.searchPageSize)) {
+          try { localStorage.setItem('bili_search_page_size', searchPageSizeSelect.value); } catch (e) { }
+        }
         if (fmtSelect && s.fmt) { fmtSelect.value = s.fmt; try { localStorage.setItem('bili_fmt', s.fmt); } catch (e) { } }
         if (langSelect && s.lang) { langSelect.value = s.lang; applyLang(s.lang); }
         if (s.theme) { applyTheme(s.theme); try { localStorage.setItem('bili_theme', s.theme); } catch (e) { } if (themeToggleBtn) updateThemeToggleUI(s.theme); }

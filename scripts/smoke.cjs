@@ -826,6 +826,31 @@ const { execFileSync } = require('node:child_process');
     assert.deepEqual(errors, []);
     fs.mkdirSync(path.join(root, 'artifacts'), { recursive: true });
     await page.screenshot({ path: path.join(root, 'artifacts/smoke-desktop.png'), fullPage: true });
+
+    // v1.10.4：下载偏好（清晰度以外四项）必须跨重启保留，否则用户设好的编码 / 线程每次都被重置
+    // 此时停在热门频道，选项区不可见；偏好持久化验证的是「改值 → 重启 → 还在」，
+    // 直接改 DOM 并派发 change 即可（与用户点选走的是同一套监听器）。
+    await page.evaluate(() => {
+      const set = (id, value) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = value;
+        el.dispatchEvent(new Event('change'));
+      };
+      set('enc-select', 'h265');
+      set('thread-select', '16');
+      set('af-select', 'mp3');
+      set('aq-select', '320');
+    });
+    await page.reload();
+    await page.waitForSelector('#enc-select', { state: 'attached', timeout: 15000 });
+    assert.equal(await page.inputValue('#enc-select'), 'h265', '编码应跨重启保留');
+    assert.equal(await page.inputValue('#thread-select'), '16', '线程数应跨重启保留');
+    assert.equal(await page.inputValue('#af-select'), 'mp3', '音频格式应跨重启保留');
+    assert.equal(await page.inputValue('#aq-select'), '320', '音频码率应跨重启保留');
+    // 切成音频类型时，MP3 音质行必须跟着保存的格式显示，否则用户看不到自己存的码率
+    await page.evaluate(() => document.querySelector('#type-seg [data-type="audio"]').click());
+    assert.equal(await page.evaluate(() => document.getElementById('opt-aq').hidden), false, '音频格式为 mp3 时音质行应显示');
     console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
