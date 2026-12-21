@@ -65,7 +65,11 @@
         "from": "node_modules/ffmpeg-static/ffmpeg.exe.README",
         "to": "ffmpeg.README"
       }
-    ]
+    ],
+    "electronFuses": {
+      "enableEmbeddedAsarIntegrityValidation": false,
+      "onlyLoadAppFromAsar": false
+    }
   },
   "devDependencies": {
     "electron": "44.4.5",
