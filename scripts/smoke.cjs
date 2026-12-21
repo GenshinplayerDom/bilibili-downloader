@@ -706,8 +706,10 @@ const { execFileSync } = require('node:child_process');
         ],
         patch: { version: latest, size: 4200000, sha256: 'a'.repeat(64), url: 'https://github.com/x/y/releases/download/v' + latest + '/app.asar' }
       }));
+      globalThis.__upd = { check: 0, download: 0, apply: 0 };
       ipcMain.removeHandler('bili:update-download');
       ipcMain.handle('bili:update-download', async event => {
+        globalThis.__upd.download += 1;
         const wc = event.sender;
         [0.2, 0.6, 1].forEach((ratio, i) => {
           setTimeout(() => wc.send('bili:update-progress', { received: 4200000 * ratio, total: 4200000, speed: 5000000 }), 40 * (i + 1));
@@ -716,7 +718,10 @@ const { execFileSync } = require('node:child_process');
         return { ok: true, path: '/tmp/app.asar', version: latest };
       });
       ipcMain.removeHandler('bili:update-apply');
-      ipcMain.handle('bili:update-apply', () => ({ ok: true, elevated: false }));
+      ipcMain.handle('bili:update-apply', () => {
+        globalThis.__upd.apply += 1;
+        return { ok: true, elevated: false };
+      });
     });
     await page.locator('#check-update-btn').click();
     await page.locator('#update-download').waitFor({ state: 'visible', timeout: 8000 });
@@ -731,6 +736,16 @@ const { execFileSync } = require('node:child_process');
     }, null, { timeout: 8000 });
     assert.match(await page.locator('#update-progress').innerText(), /补丁已就绪/, '下载完成后应提示补丁就绪，等待重启');
     await captureWindow('update-incremental.png');
+    // 旧实现里按钮同时挂着 addEventListener 和 onclick，点「重启并安装」会再触发一次下载；
+    // 这里直接数 IPC 次数，钉住「一次下载、一次安装」
+    await page.locator('#update-download').click();
+    await page.waitForTimeout(400);
+    await page.locator('#update-download').click({ force: true }).catch(() => {});
+    await page.waitForTimeout(200);
+    const updCalls = await application.evaluate(() => globalThis.__upd);
+    assert.equal(updCalls.download, 1, `点「重启并安装」不应再下载一次，实际下载 ${updCalls.download} 次`);
+    assert.equal(updCalls.apply, 1, `安装只应调用一次，实际 ${updCalls.apply} 次`);
+    assert.match(await page.locator('#update-download').innerText(), /正在安装/, '安装中按钮应锁住');
     await page.locator('#settings-close').click();
 
     // 番剧频道：进来就有推荐，不用先搜索；标题「为你推荐」，可「换一批」，两批不重复

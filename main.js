@@ -636,6 +636,7 @@ function updateRequest(url, depth) {
         res.resume();
         return reject(new Error('更新请求失败（HTTP ' + res.statusCode + '）'));
       }
+      res.responseUrl = u.href;
       resolve(res);
     });
     req.on('error', reject);
@@ -657,6 +658,59 @@ function updateJson(url) {
       catch (e) { reject(new Error('更新元数据解析失败')); }
     });
   }));
+}
+
+/* 只探测资产是否存在（HEAD，跟随跳转）：用于 API 不可用时按命名约定拼出的地址 */
+function updateHead(url, depth) {
+  depth = depth || 0;
+  return new Promise(resolve => {
+    if (depth > 5) return resolve(false);
+    let u;
+    try { u = new URL(String(url)); } catch (e) { return resolve(false); }
+    if (u.protocol !== 'https:' || !UPDATE_HOSTS.has(u.hostname)) return resolve(false);
+    const req = require('https').request({
+      hostname: u.hostname, port: 443, path: u.pathname + u.search, method: 'HEAD',
+      headers: { 'User-Agent': 'BiliDownloader-Updater', 'Accept': '*/*' }
+    }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return updateHead(new URL(res.headers.location, u).href, depth + 1).then(resolve);
+      }
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.setTimeout(15000, () => { req.destroy(); resolve(false); });
+    req.end();
+  });
+}
+
+/* api.github.com 被限流 / 被墙时的兜底：github.com/.../releases/latest 的跳转地址里带版本号 */
+function latestTagViaRedirect() {
+  return updateRequest('https://github.com/' + updater.RELEASE_REPO + '/releases/latest').then(res => {
+    const finalUrl = res.responseUrl || '';
+    res.destroy();
+    const tag = updater.tagFromReleaseUrl(finalUrl);
+    if (!tag) throw new Error('无法从发布页确认最新版本');
+    return tag;
+  });
+}
+
+/* 补丁元数据拿不到就只给整包，不能拿“可能有”的地址糊弄用户 */
+async function attachPatch(result, metaUrl, asarUrl, tag) {
+  try {
+    const metaRaw = await updateJson(metaUrl);
+    const meta = updater.normalizePatchMeta(metaRaw);
+    if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
+    if (meta.arch && meta.arch !== updater.normalizeArch(process.arch)) {
+      throw new Error('补丁架构（' + meta.arch + '）与当前程序（' + updater.normalizeArch(process.arch) + '）不一致');
+    }
+    result.patch = { version: meta.version, size: meta.size, sha256: meta.sha256, arch: meta.arch, url: asarUrl };
+    result.patchError = '';
+  } catch (e) {
+    result.patch = null;
+    result.patchError = '增量包信息不可用：' + (e.message || '未知错误');
+  }
 }
 
 function updateDownload(url, dest, total, onProgress) {
@@ -969,45 +1023,58 @@ function registerIpc() {
   /* ---- 增量更新 ---- */
   ipcHandle('bili:update-check', async function () {
     const current = app.getVersion();
-    let rel;
-    try {
-      rel = await updateJson('https://api.github.com/repos/GenshinplayerDom/bilibili-downloader/releases/latest');
-    } catch (e) {
-      return { ok: false, error: e.message || '检查更新失败', current: current };
-    }
-    const tag = String(rel && rel.tag_name || '').replace(/^v/i, '');
     const result = {
-      ok: true,
-      current: current,
-      latest: tag,
-      newer: updater.isNewer(tag, current),
-      assets: (rel.assets || []).map(a => ({ name: a.name, size: a.size, url: a.browser_download_url })),
-      releaseUrl: String(rel.html_url || ''),
-      patch: null,
-      patchError: ''
+      ok: true, current: current, latest: '', newer: false,
+      assets: [], releaseUrl: '', patch: null, patchError: '', source: 'api'
     };
-    if (!result.newer) return result;
-    const pair = updater.pickPatchAssets(rel.assets || [], process.arch);
-    if (!pair || pair.version !== tag) {
-      result.patchError = '本次发布没有提供增量包，只能下载完整安装包';
+    let rel = null;
+    let apiError = '';
+    try {
+      rel = await updateJson('https://api.github.com/repos/' + updater.RELEASE_REPO + '/releases/latest');
+    } catch (e) {
+      apiError = e.message || '检查更新失败';
+      result.source = 'redirect';
+    }
+
+    if (rel) {
+      const tag = String(rel.tag_name || '').replace(/^v/i, '');
+      result.latest = tag;
+      result.newer = updater.isNewer(tag, current);
+      result.assets = (rel.assets || []).map(a => ({ name: a.name, size: a.size, url: a.browser_download_url }));
+      result.releaseUrl = String(rel.html_url || '');
+      if (!result.newer) return result;
+      const pair = updater.pickPatchAssets(rel.assets || [], process.arch);
+      if (!pair || pair.version !== tag) {
+        result.patchError = '本次发布没有提供增量包，只能下载完整安装包';
+        return result;
+      }
+      await attachPatch(result, pair.meta.browser_download_url, pair.asar.browser_download_url, tag);
       return result;
     }
+
+    // API 不可用：用发布页跳转判断版本，再按发布命名约定拼补丁地址并逐个探测
+    let rawTag = '';
     try {
-      const metaRaw = await updateJson(pair.meta.browser_download_url);
-      const meta = updater.normalizePatchMeta(metaRaw);
-      if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
-      if (meta.arch && meta.arch !== updater.normalizeArch(process.arch)) {
-        throw new Error('补丁架构（' + meta.arch + '）与当前程序（' + updater.normalizeArch(process.arch) + '）不一致');
-      }
-      result.patch = {
-        version: meta.version,
-        size: meta.size,
-        sha256: meta.sha256,
-        arch: meta.arch,
-        url: pair.asar.browser_download_url
-      };
+      rawTag = await latestTagViaRedirect();
     } catch (e) {
-      result.patchError = '增量包信息不可用：' + (e.message || '未知错误');
+      return { ok: false, error: apiError || e.message || '检查更新失败', current: current };
+    }
+    const tag = String(rawTag || '').replace(/^v/i, '');
+    result.latest = tag;
+    result.newer = updater.isNewer(tag, current);
+    if (!result.newer) return result;
+    const urls = updater.patchAssetUrls(tag, process.arch);
+    result.releaseUrl = urls.release;
+    const candidates = [
+      { url: urls.setup, name: decodeURIComponent(urls.setup.split('/').pop()) },
+      { url: urls.portable, name: decodeURIComponent(urls.portable.split('/').pop()) }
+    ];
+    for (const item of candidates) {
+      if (await updateHead(item.url)) result.assets.push({ name: item.name, size: 0, url: item.url });
+    }
+    await attachPatch(result, urls.meta, urls.asar, tag);
+    if (!result.patch && !result.patchError) {
+      result.patchError = '增量包信息不可用，请到发布页下载完整安装包';
     }
     return result;
   });
@@ -1018,7 +1085,16 @@ function registerIpc() {
       if (updateJob) throw new Error('已有更新正在下载');
       if (!updater.isSafeVersion(info.version)) throw new Error('版本号不合法');
       if (!/^[a-f0-9]{64}$/i.test(String(info.sha256 || ''))) throw new Error('校验值不合法');
-      const dir = path.join(updateWorkDir(), info.version);
+      const root = updateWorkDir();
+      // 只保留本次要装的版本，避免历史补丁在用户目录里越积越多
+      if (fs.existsSync(root)) {
+        for (const name of fs.readdirSync(root)) {
+          if (name !== info.version && /^\d+\.\d+(\.\d+)?$/.test(name)) {
+            fs.rmSync(path.join(root, name), { recursive: true, force: true });
+          }
+        }
+      }
+      const dir = path.join(root, info.version);
       fs.mkdirSync(dir, { recursive: true });
       const dest = path.join(dir, 'app.asar');
       updateJob = { version: info.version };
@@ -1047,8 +1123,12 @@ function registerIpc() {
   ipcHandle('bili:update-apply', async function (event, payload) {
     try {
       const info = payload || {};
-      const staged = String(info.path || '');
-      if (!staged || !/app\.asar$/i.test(staged)) throw new Error('待安装补丁不合法');
+      const root = path.resolve(updateWorkDir());
+      const staged = path.resolve(String(info.path || ''));
+      // 只允许安装自己下到 update 目录里的 app.asar，避免渲染层指到任意文件
+      if (!staged.startsWith(root + path.sep) || !/app\.asar$/i.test(staged)) {
+        throw new Error('待安装补丁不合法');
+      }
       if (!fs.existsSync(staged)) throw new Error('补丁文件已不存在，请重新下载');
       const targets = updateTargets();
       if (!fs.existsSync(targets.targetAsar)) {
@@ -1063,12 +1143,14 @@ function registerIpc() {
         pid: process.pid,
         stagedAsar: staged,
         targetAsar: targets.targetAsar,
-        exePath: exePath
+        exePath: exePath,
+        sha256: info.sha256 || ''
       });
       const scriptPath = path.join(updateWorkDir(), 'apply-update.ps1');
       fs.writeFileSync(scriptPath, '\ufeff' + script, 'utf8');
       const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath];
-      if (updater.isWritableDir(targets.resources)) {
+      const writable = updater.isWritableDir(targets.resources);
+      if (writable) {
         childProcess.spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       } else {
         // Program Files 下需要管理员权限：由 UAC 弹窗确认后再替换
@@ -1078,7 +1160,7 @@ function registerIpc() {
         ], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       }
       setTimeout(function () { app.quit(); }, 300);
-      return { ok: true, elevated: !updater.isWritableDir(targets.resources) };
+      return { ok: true, elevated: !writable };
     } catch (e) {
       return { ok: false, error: e.message || '安装失败' };
     }

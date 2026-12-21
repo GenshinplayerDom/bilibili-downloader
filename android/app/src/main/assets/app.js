@@ -5434,6 +5434,7 @@
       upLatest: '当前已是最新版本 %s',
       upCheckFail: '检查更新失败：%s（可稍后重试）',
       upFullPkg: '完整安装包：',
+      upReleaseNotes: '查看本版更新说明 →',
       loginExpired: '登录已过期（UID %s），请重新登录', loginExpiring: '登录将于 %s 天后过期（UID %s），建议重新登录', loginOn: '已登录（UID %s）', loginOff: '未登录',
       badgeExpired: '登录过期', badgeOn: '已登录', badgeOff: '未登录',
       qnLabels: { '116': '1080P60', '80': '1080P 高清', '64': '720P 高清', '32': '480P', '16': '360P', '6': '240P' },
@@ -5509,6 +5510,7 @@
       upLatest: 'Already up to date (%s)',
       upCheckFail: 'Update check failed: %s (try again later)',
       upFullPkg: 'Full installer:',
+      upReleaseNotes: "What's new in this release →",
       loginExpired: 'Session expired (UID %s), please sign in again', loginExpiring: 'Session expires in %s days (UID %s), please sign in again', loginOn: 'Signed in (UID %s)', loginOff: 'Not signed in',
       badgeExpired: 'Expired', badgeOn: 'Signed in', badgeOff: 'Guest',
       qnLabels: { '116': '1080P60', '80': '1080P HD', '64': '720P HD', '32': '480P', '16': '360P', '6': '240P' },
@@ -5624,6 +5626,8 @@
     if (typeof applyMaxConcurrent === 'function') applyMaxConcurrent(maxConcurrent);
     if (typeof updateDlCacheCount === 'function') updateDlCacheCount();
     if (typeof renderTutorial === 'function') renderTutorial();
+    // 更新提示是脚本写进 innerHTML 的，会被上面的 data-i18n 覆盖，这里按状态重渲染
+    if (updateState && updateState.newer) renderUpdateFound(updateState);
     // 登录状态：没有缓存过就不重新探测，避免切语言时误清下载地址缓存
     if (lastLoginInfo) { if (typeof renderLoginState === 'function') renderLoginState(lastLoginInfo); }
     else {
@@ -6452,7 +6456,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.0';
+  var APP_VERSION = '1.10.1';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6469,21 +6473,55 @@
     if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
     return (n / 1024 / 1024).toFixed(1) + ' MB';
   }
-  /* 新版本提示：有增量包就给「下载更新」按钮（只替换 app.asar），
-   * 没有增量包或校验失败再退到完整安装包链接。 */
+  /* 更新面板用一个显式状态机，避免「下载完成」后按钮同时挂着两个点击处理
+   * （旧写法 addEventListener + onclick 并存，点一次「重启并安装」会再触发一次下载）： */
+  var updateState = null;   // 最近一次检查结果（切语言后据此重渲染）
+  var updatePhase = '';     // '' | downloading | ready | installing | failed
+  var updateStaged = null;  // 已校验的本地补丁
+  var updateErr = '';       // 最近一次失败的原文
+  var updateErrKind = 'download'; // download | apply，失败文案要说清是下载还是安装
+
+  function updateUi() {
+    var st = updateState;
+    var btn = document.getElementById('update-download');
+    var note = document.getElementById('update-progress');
+    if (!st || !st.patch || !btn) return;
+    var size = fmtMB(st.patch.size);
+    if (updatePhase === 'downloading') {
+      btn.disabled = true; btn.textContent = T('upDlBtnBusy');
+      if (note && !note.textContent) note.textContent = T('upPreparing');
+    } else if (updatePhase === 'installing') {
+      btn.disabled = true; btn.textContent = T('upInstalling');
+    } else if (updatePhase === 'ready') {
+      btn.disabled = false; btn.textContent = T('upRestart');
+      if (note) note.textContent = T('upReady', size);
+    } else if (updatePhase === 'failed') {
+      btn.disabled = false; btn.textContent = T('upRetry');
+      if (note) note.textContent = T(updateErrKind === 'apply' ? 'upApplyFail' : 'upFail', updateErr || '网络错误');
+    } else {
+      btn.disabled = false; btn.textContent = T('upDlBtn', size);
+      if (note) note.textContent = T('upDlNote');
+    }
+  }
+
   function renderUpdateFound(state) {
     var infoEl = updateInfo;
     if (!infoEl) return;
+    updateState = state;
     var patch = state && state.patch;
     var html = T('upNewFound', '<b>v' + escHtml(state.latest) + '</b>', 'v' + escHtml(state.current));
     var assets = (state.assets || []).filter(function (a) { return a && a.name && /\.(exe|zip|apk)$/i.test(a.name); });
     if (patch) {
       html += '<div class="update-patch">' +
-        '<button type="button" class="mini-btn" id="update-download">' + T('upDlBtn', fmtMB(patch.size)) + '</button>' +
-        '<span class="update-patch-note" id="update-progress">' + T('upDlNote') + '</span>' +
+        '<button type="button" class="mini-btn" id="update-download"></button>' +
+        '<span class="update-patch-note" id="update-progress"></span>' +
         '</div>';
     } else if (state.patchError) {
       html += '<div class="update-patch-note">' + escHtml(state.patchError) + '</div>';
+    }
+    if (state.releaseUrl) {
+      html += '<div style="margin-top:2px"><a href="javascript:void(0)" data-url="' +
+        escHtml(state.releaseUrl) + '" class="update-asset">' + T('upReleaseNotes') + '</a></div>';
     }
     if (assets.length) {
       html += '<div style="margin-top:6px;font-size:12px;line-height:1.9">' + T('upFullPkg') + ' ';
@@ -6492,23 +6530,36 @@
       });
       html += '</div>';
     }
+    if (patch && !/^(downloading|ready|installing)$/.test(updatePhase)) updatePhase = '';
     infoEl.innerHTML = html;
-    var dl = document.getElementById('update-download');
-    if (dl) dl.addEventListener('click', function () { startIncrementalUpdate(state); });
-    var ats = infoEl.querySelectorAll('.update-asset');
-    Array.prototype.forEach.call(ats, function (a) {
-      a.addEventListener('click', function () { openReleasePage(a.getAttribute('data-url')); });
-    });
+    updateUi();
+    // 一个事件委托入口：按 id / class 分派，重渲染后不会残留旧监听
+    infoEl.onclick = function (ev) {
+      var target = ev.target;
+      if (target && target.id === 'update-download') return onUpdatePrimary();
+      var link = target && target.closest ? target.closest('.update-asset') : null;
+      if (link) return openReleasePage(link.getAttribute('data-url'));
+    };
   }
+
+  function onUpdatePrimary() {
+    if (updatePhase === 'downloading' || updatePhase === 'installing') return;
+    if (updatePhase === 'ready') return applyIncrementalUpdate();
+    if (updatePhase === 'failed') updateErr = '';
+    startIncrementalUpdate(updateState);
+  }
+
   function startIncrementalUpdate(state) {
-    var btn = document.getElementById('update-download');
     var note = document.getElementById('update-progress');
-    if (!state.patch || !window.biliAPI || !window.biliAPI.updateDownload) return;
-    if (btn) { btn.disabled = true; btn.textContent = T('upDlBtnBusy'); }
+    if (!state || !state.patch || !window.biliAPI || !window.biliAPI.updateDownload) return;
+    updatePhase = 'downloading';
+    updateErr = '';
+    updateErrKind = 'download';
+    updateUi();
     if (note) note.textContent = T('upPreparing');
     if (window.biliAPI.onUpdateProgress) {
       window.biliAPI.onUpdateProgress(function (p) {
-        if (!note) return;
+        if (!note || updatePhase !== 'downloading') return;
         var total = Number(p && p.total) || state.patch.size;
         var pct = total ? Math.min(100, Math.round((Number(p.received) || 0) / total * 100)) : 0;
         var speed = p && p.speed ? (' · ' + fmtMB(p.speed) + '/s') : '';
@@ -6517,34 +6568,31 @@
     }
     window.biliAPI.updateDownload({ patch: state.patch }).then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || '下载失败');
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = T('upRestart');
-        btn.setAttribute('data-ready', '1');
-      }
-      if (note) note.textContent = T('upReady', fmtMB(state.patch.size));
-      if (btn) {
-        btn.onclick = function () {
-          btn.disabled = true;
-          btn.textContent = T('upInstalling');
-          window.biliAPI.updateApply({ path: res.path, sha256: state.patch.sha256 }).then(function (r) {
-            if (!r || !r.ok) {
-              btn.disabled = false;
-              btn.textContent = T('upRestart');
-              showToast(T('upApplyFail', (r && r.error) || '未知错误'), 'fail');
-            }
-          }).catch(function (err) {
-            btn.disabled = false;
-            btn.textContent = T('upRestart');
-            showToast(T('upApplyFail', (err && err.message) || '未知错误'), 'fail');
-          });
-        };
-      }
+      updateStaged = res;
+      updatePhase = 'ready';
+      updateUi();
       showToast(T('upDoneToast'), 'ok');
     }).catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = T('upRetry'); }
-      if (note) note.textContent = T('upFail', (err && err.message) || '网络错误');
-      showToast(T('upFail', (err && err.message) || '网络错误'), 'fail');
+      updatePhase = 'failed';
+      updateErr = (err && err.message) || '网络错误';
+      updateUi();
+      showToast(T('upFail', updateErr), 'fail');
+    });
+  }
+
+  function applyIncrementalUpdate() {
+    if (updatePhase !== 'ready' || !updateStaged) return;
+    updatePhase = 'installing';
+    updateUi();
+    window.biliAPI.updateApply({ path: updateStaged.path, sha256: updateState.patch.sha256 }).then(function (r) {
+      if (!r || !r.ok) throw new Error((r && r.error) || '未知错误');
+      // 成功时主进程会退出重启，这里不需要再改状态
+    }).catch(function (err) {
+      updatePhase = 'failed';
+      updateErrKind = 'apply';
+      updateErr = (err && err.message) || '未知错误';
+      updateUi();
+      showToast(T('upApplyFail', updateErr), 'fail');
     });
   }
   /* 无 Electron 桥（网页 / 油猴）时的旧逻辑：只列发布页与整包直链 */

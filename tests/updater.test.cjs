@@ -111,6 +111,39 @@ test('应用脚本：单引号转义，等待旧进程退出再覆盖并重启',
   assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/x.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' }), /app\.asar/);
 });
 
+test('发布页兜底：从 tag 地址解析版本 + 按约定拼资产地址', () => {
+  assert.strictEqual(updater.tagFromReleaseUrl('https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.0'), 'v1.10.0');
+  assert.strictEqual(updater.tagFromReleaseUrl('https://github.com/x/y/releases/tag/1.9.9?foo=1'), '1.9.9');
+  assert.strictEqual(updater.tagFromReleaseUrl('https://github.com/x/y/releases/latest'), '');
+  assert.strictEqual(updater.tagFromReleaseUrl(''), '');
+
+  const urls = updater.patchAssetUrls('1.10.0', 'x64');
+  assert.strictEqual(urls.meta, 'https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-patch.json');
+  assert.strictEqual(urls.asar, 'https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.0/BiliDownloader-1.10.0-x64-app.asar');
+  assert.match(urls.setup, /-x64-Setup\.exe$/);
+  assert.match(urls.portable, /-x64-portable\.zip$/);
+  assert.match(urls.release, /releases\/tag\/v1\.10\.0$/);
+  assert.throws(() => updater.patchAssetUrls('../x', 'x64'), /版本号/);
+});
+
+test('应用脚本：带校验值时会自校验并能在失败时回滚', () => {
+  const sha = 'b'.repeat(64);
+  const script = updater.buildApplyScript({
+    pid: 4321,
+    stagedAsar: 'C:\\tmp\\app.asar',
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe',
+    sha256: sha
+  });
+  assert.match(script, /Get-FileHash -LiteralPath \$staged -Algorithm SHA256/, '替换前应再算一次 sha256');
+  assert.ok(script.includes(sha), '脚本里应带上期望的 sha256');
+  assert.match(script, /function Fail\(\$msg\)/, '失败要有统一处理');
+  assert.match(script, /Copy-Item -LiteralPath \$backup -Destination \$target -Force -ErrorAction SilentlyContinue/, '失败时回滚备份');
+  assert.match(script, /Start-Process -FilePath \$exe/, '失败时也要把程序拉起来，别让用户对着空桌面');
+  assert.ok(script.indexOf('Get-FileHash') < script.indexOf('Copy-Item -LiteralPath $staged -Destination $target'), '先校验再覆盖');
+  assert.throws(() => updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.asar', targetAsar: 'b/app.asar', exePath: 'c.exe', sha256: 'nope' }), /校验值/);
+});
+
 test('sha256File 与安装目录判定', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-upd-'));
   try {
