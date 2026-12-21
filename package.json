@@ -1,6 +1,6 @@
 {
   "name": "bilibili-downloader-client",
-  "version": "1.10.5",
+  "version": "1.10.6",
   "description": "哔哩下载器 · 客户端一体化版（内置代理）",
   "main": "main.js",
   "author": "GenshinplayerDom",
@@ -15,7 +15,8 @@
     "pack:win": "npm run check && node scripts/prepare-win-ffmpeg.cjs x64 && electron-builder --win --dir",
     "prepare:win": "node scripts/prepare-win-ffmpeg.cjs",
     "build:win": "node scripts/build-win.cjs x64",
-    "build:win:32": "node scripts/build-win.cjs ia32"
+    "build:win:32": "node scripts/build-win.cjs ia32",
+    "lint": "eslint --ext .js,.cjs app.js main.js server.js preload.js lib scripts tests"
   },
   "build": {
     "appId": "com.dom.bilidownloader",
@@ -74,8 +75,9 @@
   "devDependencies": {
     "electron": "44.4.5",
     "electron-builder": "26.15.3",
-    "playwright": "1.63.0",
-    "ffmpeg-static": "5.3.0"
+    "eslint": "^8.57.1",
+    "ffmpeg-static": "5.3.0",
+    "playwright": "1.63.0"
   },
   "engines": {
     "node": ">=22.12.0"

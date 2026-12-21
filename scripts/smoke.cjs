@@ -260,6 +260,32 @@ const { execFileSync } = require('node:child_process');
     await queueCards().nth(2).locator('.task-retry').click();
     await closeQueue();
     await waitQueueCard(3, '.task-status.done');
+    // v1.10.6：界面里已经有任务时，切语言必须整段跑完。
+    // 旧版这一步调用并不存在的 renderTasks()，只要任务列表非空就抛 ReferenceError，
+    // 其后的代理文案 / 保存目录说明 / 并发说明 / 更新面板全部停在旧语言（pageerror 也会记到 errors）。
+    const taskCount = await page.evaluate(() => document.querySelectorAll('.task-card').length);
+    assert.ok(taskCount >= 4, '语言切换用例需要在「已有任务」的界面上执行，当前任务卡 ' + taskCount + ' 张');
+    const langSwitched = await page.evaluate(() => {
+      const sel = document.getElementById('lang-select');
+      sel.value = 'en';
+      sel.dispatchEvent(new Event('change'));
+      const proxy = document.getElementById('proxy-state');
+      return {
+        proxy: proxy ? proxy.textContent.trim() : '',
+        done: [...document.querySelectorAll('.task-card .task-status')].map(n => n.textContent.trim()),
+      };
+    });
+    // 代理状态文案由 applyLang 中「任务重渲染」之后的语句写入，它变了说明整段没被异常打断
+    assert.ok(langSwitched.proxy && !/[\u4e00-\u9fa5]/.test(langSwitched.proxy),
+      '切英文后代理状态文案仍含中文：' + langSwitched.proxy);
+    assert.ok(langSwitched.done.some(t => t === 'Done'), '已完成任务的英文状态应为 Done，实际：' + langSwitched.done.join('|'));
+    await page.evaluate(() => {
+      const sel = document.getElementById('lang-select');
+      sel.value = 'zh';
+      sel.dispatchEvent(new Event('change'));
+    });
+    assert.equal(await page.locator('#proxy-state').innerText().then(t => /[\u4e00-\u9fa5]/.test(t)), true, '切回中文后代理状态应恢复中文');
+
     // IPC cannot delete an unrelated existing media file, even in Downloads.
     const unrelated = path.join(downloads, 'unrelated.mp4'); fs.writeFileSync(unrelated, 'keep');
     const result = await page.evaluate(file => window.biliAPI.deleteFile(file), unrelated);
@@ -754,8 +780,6 @@ const { execFileSync } = require('node:child_process');
     }, null, { timeout: 8000 });
     // 落盘文件必须是 app.bin：叫 app.asar 的话 Electron 的 fs 根本读不了（用户实测 Invalid package）
     const staged = await application.evaluate(() => {
-      const require = process.mainModule.require.bind(process.mainModule);
-      const fs = require('fs');
       const buf = globalThis.__upd.buf;
       return { buf: buf.toString('utf8') };
     });
@@ -851,7 +875,7 @@ const { execFileSync } = require('node:child_process');
     // 切成音频类型时，MP3 音质行必须跟着保存的格式显示，否则用户看不到自己存的码率
     await page.evaluate(() => document.querySelector('#type-seg [data-type="audio"]').click());
     assert.equal(await page.evaluate(() => document.getElementById('opt-aq').hidden), false, '音频格式为 mp3 时音质行应显示');
-    console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
+    console.log('PASS: Electron launch, safe title rendering, pause/resume, task preservation, collision protection, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
     throw error;

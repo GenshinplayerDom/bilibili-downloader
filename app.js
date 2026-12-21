@@ -3699,7 +3699,7 @@
     } else {
       t._running = false;
       setTaskStatus(t, 'queued', T('queuedN', taskQueue.length + 1));
-      setTaskNote(t, 'warn', T('maxConc', maxConcurrent));
+      setTaskNote(t, 'warn', T('maxConcNote', maxConcurrent));
       taskQueue.push(t);
     }
   }
@@ -4520,7 +4520,7 @@
         }
         handleTaskError(task, err);
       });
-      return;
+      // 上面的 dashPromise 链已是 return，这里没有后续语句；旧版留着一条不可达的 return
     }
     // 无 ffmpeg 环境（Android/网页）：回落 durl 直链流程
     return downloadVideoDurl(task);
@@ -5416,7 +5416,7 @@
       export: '导出信息', download: '下载', thTitle: '标题', thViews: '播放量', thDanmaku: '弹幕', thDuration: '时长',
       settings: '设置', tutorial: '使用教程', update: '版本与更新', support: '支持作者', history: '下载记录', queue: '下载队列', batch: '批量下载',
       downloading: '下载中…', done: '已完成', cancelled: '已取消', paused: '已暂停', failed: '下载失败', taskCancelled: '任务已取消', waiting: '等待定时开始（%s）',
-      queuedN: '等待中（排队第 %s 位）', maxConc: '已达到同时下载数上限（%s），自动排队等待',
+      queuedN: '等待中（排队第 %s 位）', maxConcNote: '已达到同时下载数上限（%s），自动排队等待',
       pause: '暂停', resume: '继续', cancel: '取消', retry: '重试', resumeDl: '继续下载', pauseAll: '暂停全部',
       preview: '预览', open: '打开', location: '所在位置', deleteFile: '删除文件',
       clearDone: '清除已完成', selectAll: '全选', unselectAll: '全不选', dlSelected: '一键下载勾选（%s）',
@@ -5492,7 +5492,7 @@
       export: 'Export Info', download: 'Download', thTitle: 'Title', thViews: 'Views', thDanmaku: 'Danmaku', thDuration: 'Duration',
       settings: 'Settings', tutorial: 'Tutorial', update: 'Version & Updates', support: 'Support Author', history: 'History', queue: 'Queue', batch: 'Batch Download',
       downloading: 'Downloading…', done: 'Done', cancelled: 'Cancelled', paused: 'Paused', failed: 'Failed', taskCancelled: 'Task cancelled', waiting: 'Scheduled (%s)',
-      queuedN: 'Queued (#%s)', maxConc: 'Max concurrent reached (%s), queued',
+      queuedN: 'Queued (#%s)', maxConcNote: 'Max concurrent reached (%s), queued',
       pause: 'Pause', resume: 'Resume', cancel: 'Cancel', retry: 'Retry', resumeDl: 'Resume', pauseAll: 'Pause All',
       preview: 'Preview', open: 'Open', location: 'Open Folder', deleteFile: 'Delete File',
       clearDone: 'Clear Done', selectAll: 'Select All', unselectAll: 'Unselect All', dlSelected: 'Download Selected (%s)',
@@ -5657,7 +5657,32 @@
     document.title = d.appTitle;
     try { localStorage.setItem('bili_lang', curLang); } catch (e) { }
     // 重渲染当前可见的动态区域，让状态/按钮文案跟随语言
-    if (tasks && tasks.length) renderTasks();
+    // 任务卡片是动态生成的，没有 renderTasks 这种整体重绘函数；逐个刷新卡片与队列行按钮即可。
+    // 旧写法调用不存在的 renderTasks()，只要界面里有任务，切语言就抛 ReferenceError，
+    // 后面这几行（队列 / 历史 / 列表 / 设置文案 / 更新面板）全部不执行，界面停在半新半旧的语言。
+    if (tasks && tasks.length) {
+      tasks.forEach(function (t) {
+        if (!t || !t.el) return;
+        try {
+          // 顺序要紧：队列行的文案是 syncQueueRow 从卡片元素复制过去的，
+          // 先改卡片再同步，否则用户看到的队列行仍停在旧语言
+          if (!t.statusEl) return;
+          var label = '';
+          if (t.status === 'paused') label = T('paused');
+          else if (t.status === 'done') label = T('done');
+          else if (t.status === 'cancelled') label = T('cancelled');
+          else if (t.status === 'queued') {
+            var qi = taskQueue.indexOf(t);
+            label = T('queuedN', qi >= 0 ? qi + 1 : 1);
+          } else if (t.status === 'running' && !/%|MB\/s/.test(t.statusEl.textContent || '')) {
+            label = T('downloading');
+          }
+          if (label) t.statusEl.textContent = label;
+          updateTaskControls(t);
+          syncQueueRow(t);
+        } catch (e) { }
+      });
+    }
     if (queuePanel && !queuePanel.hidden) renderQueue();
     if (historyPanel && !historyPanel.hidden) renderHistory();
     if (listPanel && !listPanel.hidden) renderListTable();
@@ -6471,7 +6496,9 @@
           row.title = '点击解析并下载';
           row.addEventListener('click', function () {
             inputEl.value = bvid;
-            parseUrl();
+            // 走与「解析」按钮同一个入口；旧写法调用不存在的 parseUrl()，
+            // 点标题只会抛 ReferenceError，收藏夹等于不可用
+            startParse(bvid);
           });
           favList.appendChild(row);
         });
@@ -6517,7 +6544,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.5';
+  var APP_VERSION = '1.10.6';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -7606,13 +7633,8 @@
   var HOT_SEEN_KEY = 'bili_hot_seen';
   var HOT_SEEN_MAX = 260;  // 池子约 300 条：攒到 260 后靠「重开一轮」兜底，正常十几次启动不重样
   var HOT_PAGE_MAX = 15;  // popular 实测 pn=15 仍返回 20 条，池子约 300 条
-  function pickHotPages() {
-    // 每次启动 / 每次刷新都随机挑两页：只取第 1 页是所有「每次都一样」的根源
-    var a = 1 + Math.floor(Math.random() * HOT_PAGE_MAX);
-    var b = 1 + Math.floor(Math.random() * HOT_PAGE_MAX);
-    if (b === a) b = (a % HOT_PAGE_MAX) + 1;
-    return [a, b];
-  }
+  // 注意：旧的 pickHotPages()（只随机抽两页）已被 fetchHotList() 的整池洗牌 + 增量停止条件取代，
+  // 抽两页只能覆盖约 40 条，撞上已展示内容的概率很高，别再回头用它。
   function fetchHotList(seenMap) {
     // 逐个页取，直到「没见过的」凑够一屏：
     // 热门榜是实时榜，新视频插到前面会把老视频整页往后挤，同一个视频在不同时刻
