@@ -84,3 +84,11 @@ test('reserveOutput 在 Windows 长目录下仍能创建文件', () => {
   assert.notStrictEqual(second, out);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('暂停失败的提示能对上每种原因', () => {
+  const text = new Function(extractFunction('pauseFailureText') + '\nreturn pauseFailureText;')();
+  assert.match(text('merging'), /合并音视频/);
+  assert.match(text('cancelled'), /已取消/);
+  assert.match(text('missing'), /已经下完/);
+  assert.match(text('whatever'), /暂时无法暂停/);
+});

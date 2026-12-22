@@ -3864,17 +3864,39 @@
     if (queueCancelAll) queueCancelAll.hidden = alive.length === 0;
     showToast(count ? ('已取消 ' + count + ' 个下载任务') : '当前没有进行中的下载任务', count ? 'warn' : 'ok');
   }
-  /** 一键暂停全部：所有正在下载的任务置为已暂停（保留分片，可继续） */
+  /** 暂停失败时告诉用户原因（合并阶段无法暂停，以前是彻底没反应） */
+  function pauseFailureText(reason) {
+    if (reason === 'merging') return '正在合并音视频，这一步无法暂停；合并完成后会自动保存，请稍等几秒';
+    if (reason === 'cancelled') return '任务已取消，无需暂停';
+    if (reason === 'missing') return '下载通道已结束（可能已经下完），无需暂停';
+    return '暂时无法暂停，请稍后再试';
+  }
+  /** 一键暂停全部：逐个请求并如实反馈（合并中的任务跳过并说明），不再无条件报「已暂停 N 个」 */
   function pauseAllTasks() {
     if (!pauseSupported()) { showToast('网页版暂不支持暂停（仅客户端支持）；可取消任务后重新下载', 'warn'); return; }
-    var count = 0;
-    tasks.slice().forEach(function (t) {
-      if (t.status === 'running' && t.pauseEl && !t.pauseEl.disabled && !t.pauseEl.hidden) {
-        count++;
-        t.pauseEl.click();
-      }
+    var targets = tasks.filter(function (t) { return t.status === 'running' && t.token; });
+    if (!targets.length) { showToast('当前没有正在下载的任务', 'warn'); return; }
+    Promise.all(targets.map(function (t) {
+      return window.biliAPI.pauseDownload(t.token).then(function (result) {
+        return { task: t, result: result || { ok: false } };
+      }).catch(function () { return { task: t, result: { ok: false } }; });
+    })).then(function (items) {
+      var ok = 0, merging = 0;
+      items.forEach(function (item) {
+        if (item.result.ok) {
+          ok++;
+          if (item.task.status === 'running') {
+            setTaskStatus(item.task, 'paused', '已暂停');
+            setTaskNote(item.task, 'warn', '已完成分片保留，点击继续下载');
+          }
+          try { saveResumeState(item.task); } catch (e) { }
+        } else if (item.result.reason === 'merging') {
+          merging++;
+        }
+      });
+      if (merging) showToast('已暂停 ' + ok + ' 个；' + merging + ' 个正在合并音视频，需等合并完成', 'warn');
+      else showToast(ok ? ('已暂停 ' + ok + ' 个下载任务') : '当前没有正在下载的任务', ok ? 'ok' : 'warn');
     });
-    showToast(count ? ('已暂停 ' + count + ' 个下载任务') : '当前没有正在下载的任务', count ? 'ok' : 'warn');
   }
   /** 一键继续全部：所有已暂停 / 待继续任务恢复（含跨重启续传任务） */
   function continueAllTasks() {
@@ -3950,10 +3972,12 @@
       t.pauseEl.disabled = true;
       var operation = paused ? window.biliAPI.resumeDownload : window.biliAPI.pauseDownload;
       operation(t.token).then(function (result) {
-        if (result.ok && ['running', 'paused'].indexOf(t.status) >= 0) {
+        if (result && result.ok && ['running', 'paused'].indexOf(t.status) >= 0) {
           setTaskStatus(t, paused ? 'running' : 'paused', paused ? '继续下载中…' : '已暂停');
           setTaskNote(t, 'warn', paused ? '继续下载剩余分片' : '已完成分片保留，点击继续下载');
           if (paused) { try { saveResumeState(t); } catch (e) { } }
+        } else if (!paused && result && !result.ok) {
+          showToast(pauseFailureText(result.reason), 'warn');
         }
       }).catch(function (error) { showToast(error.message, 'fail'); }).finally(function () { t.pauseEl.disabled = false; });
     });
@@ -4137,12 +4161,14 @@
         pauseBtn.disabled = true;
         var operation = paused ? window.biliAPI.resumeDownload : window.biliAPI.pauseDownload;
         operation(t.token).then(function (result) {
-          if (result.ok && ['running', 'paused'].indexOf(t.status) >= 0) {
+          if (result && result.ok && ['running', 'paused'].indexOf(t.status) >= 0) {
             setTaskStatus(t, paused ? 'running' : 'paused', paused ? '继续下载中…' : '已暂停');
             setTaskNote(t, 'warn', paused ? '继续下载剩余分片' : '已完成分片保留，点击继续下载');
             if (paused) { try { saveResumeState(t); } catch (e) { } }
             pauseBtn.textContent = paused ? T('pause') : T('resume');
             pauseBtn.hidden = !(t.status === 'running' || t.status === 'paused');
+          } else if (!paused && result && !result.ok) {
+            showToast(pauseFailureText(result.reason), 'warn');
           }
         }).catch(function (error) { showToast(error.message, 'fail'); }).finally(function () { pauseBtn.disabled = false; });
       });
@@ -6676,7 +6702,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.14';
+  var APP_VERSION = '1.10.15';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

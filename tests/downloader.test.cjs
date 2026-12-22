@@ -271,3 +271,21 @@ test('aborted chunk flushes bytes already received', { timeout: 10000 }, async t
   assert.equal(flushed, 600, '已收到的 600 字节应落盘并回调记账，实际 ' + flushed);
   assert.equal(fs.statSync(work).size >= 600, true, '工作文件里应真的写进了这段数据');
 });
+
+test('暂停结果带上原因：合并阶段/已取消/无通道都要能解释', () => {
+  const { DownloadControl, pauseOutcome } = require('../lib/downloader');
+  const normal = new DownloadControl();
+  assert.deepStrictEqual(pauseOutcome(normal), { ok: true, reason: 'paused' });
+  assert.strictEqual(normal.paused, true);
+
+  const merging = new DownloadControl();
+  merging.phase = 'merging';
+  assert.deepStrictEqual(pauseOutcome(merging), { ok: false, reason: 'merging' });
+  assert.strictEqual(merging.paused, false, '合并阶段不能把控制状态改成暂停');
+
+  const cancelled = new DownloadControl();
+  cancelled.cancel();
+  assert.deepStrictEqual(pauseOutcome(cancelled), { ok: false, reason: 'cancelled' });
+
+  assert.deepStrictEqual(pauseOutcome(null), { ok: false, reason: 'missing' });
+});

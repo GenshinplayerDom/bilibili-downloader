@@ -13,7 +13,7 @@ const security = require('./lib/security');
 const netReset = require('./lib/net-reset');
 const { CookieStore } = require('./lib/cookie-store');
 const loginProbe = require('./lib/login-probe');
-const { Downloader, DownloadControl } = require('./lib/downloader');
+const { Downloader, DownloadControl, pauseOutcome } = require('./lib/downloader');
 const updater = require('./lib/updater');
 const { pathToFileURL } = require('url');
 const downloader = new Downloader({ cookie: () => proxy.buildCookie(), connections: 64 });
@@ -835,7 +835,8 @@ function updateWorkDir() {
 
 function registerIpc() {
   ipcHandle('bili:proxy-config', async () => { await proxyStart; return { port: PROXY_PORT, token: proxy.getAccessToken() }; });
-  ipcHandle('bili:download-pause', (_, token) => ({ ok: controls.has(token) && controls.get(token).pause() }));
+  // 合并阶段无法暂停：必须把原因带回去，渲染进程才能给出「正在合并，请稍等」而不是毫无反应
+  ipcHandle('bili:download-pause', (_, token) => pauseOutcome(controls.get(token)));
   ipcHandle('bili:download-resume', (_, token) => {
     const control = controls.get(token);
     if (!control) return { ok: false };
