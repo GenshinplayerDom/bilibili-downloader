@@ -4527,7 +4527,10 @@
         if (task.cancelled) throw new Error('已取消');
         var page2 = current.pages && current.pages[current.pageIndex];
         var fmt = task.settings.format === 'mkv' ? 'mkv' : 'mp4';
-        var clip = parseClip(task.settings.clip);
+        var clip = prepareClip(task, current);
+        if (clip && clip.clamped) {
+          setTaskNote(task, 'warn', '片段结束时间超过视频时长，已截断到结尾（' + fmtDur(clip.end) + '）');
+        }
         var ext = fmt === 'mkv' ? 'mkv' : 'mp4';
         var part = task._part != null ? task._part : (page2 && current.pages.length > 1 ? ' [P' + page2.page + ']' : '');
         var filename = safeName(current.title) + part + '_' + entry.qualityName + '.' + ext;
@@ -4601,6 +4604,9 @@
   /** 兼容 MP4 直链下载：DASH/原生合并不可用时的兜底，保证仍能保存视频 */
   function downloadVideoDurl(task, fallbackReason) {
     var current = task.source;
+    // 格式错误要在这里就失败，不能默默下全片；能解析时也得告诉用户这条通道裁不了片段
+    var clipWanted = prepareClip(task, current);
+    var clipNote = clipWanted ? '（MP4 直链通道不支持片段裁剪，本次为完整视频）' : '';
     var qn = task.settings.qn;
     var threads = task.settings.threads;
     if (fallbackReason) setTaskNote(task, 'warn', fallbackReason);
@@ -4660,7 +4666,7 @@
       if (task.cancelled) throw new Error('已取消');
       var gotName = entry.qualityName;
       var got = entry.quality || 0;
-      setTaskNote(task, 'warn', '服务端实际返回：' + gotName + (got < qn ? (loginExpiredHint() ? '（登录已过期，已降级）' : '（未登录环境清晰度受限）') : '') + (entry.degraded ? '（已自动切换兼容格式）' : ''));
+      setTaskNote(task, 'warn', '服务端实际返回：' + gotName + (got < qn ? (loginExpiredHint() ? '（登录已过期，已降级）' : '（未登录环境清晰度受限）') : '') + (entry.degraded ? '（已自动切换兼容格式）' : '') + clipNote);
       var page2 = current.pages && current.pages[current.pageIndex];
       var part = task._part != null ? task._part : (page2 && current.pages.length > 1 ? ' [P' + page2.page + ']' : '');
       var filename = safeName(current.title) + part + '_' + gotName + '.mp4';
@@ -4759,6 +4765,9 @@
   function downloadAudioInner(task) {
     var current = task.source;
     if (task.cancelled) return;
+    // 音频模式没有裁剪能力：格式错要报错，格式对也要说明「这次是完整音频」
+    var audioClip = prepareClip(task, current);
+    var audioClipNote = audioClip ? '（音频模式不支持片段裁剪，本次为完整音频）' : '';
     var fmt = task.settings.af;        // m4a（默认原版）/ mp3（转码）
     var aq = task.settings.aq;
     var threads = task.settings.threads;
@@ -4829,7 +4838,7 @@
           setTaskStatus(task, 'done', '下载完成，正在保存…');
           saveBlob(res.blob, filenameM4a, task, { type: 'audio', quality: entry.bandwidthName });
           setTaskStatus(task, 'done', T('done'));
-          setTaskNote(task, 'ok', '已保存 M4A 音频：' + filenameM4a + '（' + (res.total / 1048576).toFixed(1) + ' MB）');
+          setTaskNote(task, 'ok', '已保存 M4A 音频：' + filenameM4a + '（' + (res.total / 1048576).toFixed(1) + ' MB）' + audioClipNote);
           showToast('✅ 音频下载完成：' + filenameM4a, 'ok');
         });
       }
@@ -4862,7 +4871,7 @@
             setTaskProgress(task, 1, '转码完成，正在保存…');
             saveBlob(mp3blob, filename, task, { type: 'audio', quality: aq + 'k' });
             setTaskStatus(task, 'done', T('done'));
-            setTaskNote(task, 'ok', '已保存 MP3：' + filename);
+            setTaskNote(task, 'ok', '已保存 MP3：' + filename + audioClipNote);
             showToast('✅ MP3 转码完成：' + filename, 'ok');
           });
         });
@@ -4887,6 +4896,25 @@
     var end = toSec(m[2]);
     if (isNaN(start) || isNaN(end) || end <= start) return null;
     return { start: start, end: end };
+  }
+
+  /** 校验并修正「只下片段」：填了片段却解析不出来时直接报错。
+   *  以前解析失败会静默下载完整视频——用户要 30 秒，拿到的是 1 小时全片，还显示成功。 */
+  function prepareClip(task, media) {
+    var raw = String((task.settings && task.settings.clip) || '').trim();
+    if (!raw) return null;
+    var clip = parseClip(raw);
+    if (!clip) {
+      throw new Error('片段格式无法识别：「' + raw + '」。请填写 00:30-01:20 这样的起止时间，且结束要晚于开始');
+    }
+    var dur = Number(media && media.duration) || 0;
+    if (dur > 0) {
+      if (clip.start >= dur) {
+        throw new Error('片段起点 ' + fmtDur(clip.start) + ' 超过视频时长 ' + fmtDur(dur) + '，请调整后再下载');
+      }
+      if (clip.end > dur) return { start: clip.start, end: Math.floor(dur), clamped: true };
+    }
+    return clip;
   }
 
   function handleTaskError(task, err) {
@@ -6627,7 +6655,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.12';
+  var APP_VERSION = '1.10.13';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
