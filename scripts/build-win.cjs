@@ -81,6 +81,11 @@ if (fs.existsSync(asarSrc)) {
     electron: electronVersion,
     builtAt: new Date().toISOString()
   }, null, 2) + '\n');
+  // 同一份元数据留档进仓库：GitHub 的 release 资产域名在国内经常被 RST，
+  // 客户端拿不到 patch.json 时会改从 jsDelivr 取 updates/v<版本>.json。
+  const mirrorDir = path.join(root, 'updates');
+  fs.mkdirSync(mirrorDir, { recursive: true });
+  fs.copyFileSync(path.join(root, patchJson), path.join(mirrorDir, 'v' + pkg.version + '.json'));
   patchInfo = { asar: patchAsar, json: patchJson, size: asarBytes, sha256: sha256 };
 } else {
   console.error('未找到 ' + asarSrc + '，跳过增量补丁产物');

@@ -205,3 +205,13 @@ test('sha256File 与安装目录判定', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('补丁元数据镜像：走 jsDelivr 留档，拒绝非法版本', () => {
+  const m = updater.patchMirrorUrls('v1.10.9');
+  assert.strictEqual(m.version, '1.10.9');
+  assert.strictEqual(m.meta.length, 2);
+  for (const url of m.meta) {
+    assert.match(url, /^https:\/\/(cdn|fastly)\.jsdelivr\.net\/gh\/GenshinplayerDom\/bilibili-downloader@main\/updates\/v1\.10\.9\.json$/);
+  }
+  assert.throws(() => updater.patchMirrorUrls('../../etc'), /版本号/);
+});

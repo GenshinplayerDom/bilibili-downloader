@@ -608,12 +608,31 @@ async function muxDownload(payload) {
 // GitHub 域名白名单：不复用 security.validateUrl（那里只放行 B 站域名）
 const UPDATE_HOSTS = new Set([
   'api.github.com', 'github.com', 'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com', 'raw.githubusercontent.com'
+  'release-assets.githubusercontent.com', 'raw.githubusercontent.com',
+  'cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net'
 ]);
 const UPDATE_JSON_LIMIT = 256 * 1024;
 let updateJob = null;
 
+/* 国内网络对 GitHub 的资产域名经常直接 RST，单次失败不代表地址不可用：
+ * 瞬时错误按 0.4s / 1s / 2s 退避重试，共 4 次；4xx 这类确定性错误不重试。 */
+const UPDATE_RETRY_DELAYS = [400, 1000, 2000];
+function isTransientError(err) {
+  const msg = String((err && (err.code || err.message)) || '');
+  return /ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENETUNREACH|socket hang up|更新请求超时/i.test(msg);
+}
+
 function updateRequest(url, depth) {
+  let attempt = 0;
+  const run = () => updateRequestOnce(url, depth).catch(err => {
+    if (!isTransientError(err) || attempt >= UPDATE_RETRY_DELAYS.length) throw err;
+    const wait = UPDATE_RETRY_DELAYS[attempt++];
+    return new Promise(r => setTimeout(r, wait)).then(run);
+  });
+  return run();
+}
+
+function updateRequestOnce(url, depth) {
   depth = depth || 0;
   return new Promise((resolve, reject) => {
     if (depth > 5) return reject(new Error('重定向次数过多'));
@@ -634,7 +653,14 @@ function updateRequest(url, depth) {
       }
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error('更新请求失败（HTTP ' + res.statusCode + '）'));
+        // 5xx 属于服务端瞬时问题，标成可重试
+        const code = res.statusCode;
+        if (code === 502 || code === 503 || code === 504) {
+          const e = new Error('更新请求失败（HTTP ' + code + '）');
+          e.code = 'ECONNRESET';
+          return reject(e);
+        }
+        return reject(new Error('更新请求失败（HTTP ' + code + '）'));
       }
       res.responseUrl = u.href;
       resolve(res);
@@ -697,23 +723,70 @@ function latestTagViaRedirect() {
 }
 
 /* 补丁元数据拿不到就只给整包，不能拿“可能有”的地址糊弄用户 */
-async function attachPatch(result, metaUrl, asarUrl, tag) {
-  try {
-    const metaRaw = await updateJson(metaUrl);
-    const meta = updater.normalizePatchMeta(metaRaw);
-    if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
-    if (meta.arch && meta.arch !== updater.normalizeArch(process.arch)) {
-      throw new Error('补丁架构（' + meta.arch + '）与当前程序（' + updater.normalizeArch(process.arch) + '）不一致');
-    }
-    result.patch = { version: meta.version, size: meta.size, sha256: meta.sha256, arch: meta.arch, url: asarUrl };
-    result.patchError = '';
-  } catch (e) {
-    result.patch = null;
-    result.patchError = '增量包信息不可用：' + (e.message || '未知错误');
-  }
+function patchMetaCachePath() {
+  return path.join(app.getPath('userData'), 'patch-meta.json');
 }
 
+function readPatchMetaCache(tag) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(patchMetaCachePath(), 'utf8'));
+    if (raw && raw.tag === tag && raw.meta) return updater.normalizePatchMeta(raw.meta);
+  } catch (e) { }
+  return null;
+}
+
+function writePatchMetaCache(tag, meta) {
+  try {
+    fs.writeFileSync(patchMetaCachePath(), JSON.stringify({ tag: tag, meta: meta }), 'utf8');
+  } catch (e) { }
+}
+
+/* 补丁元数据拿不到就只给整包，不能拿“可能有”的地址糊弄用户。
+ * 依次尝试：发布资产 → jsDelivr 镜像 → 上次成功缓存（同一版本才用）。 */
+async function attachPatch(result, metaUrls, asarUrl, tag) {
+  const list = (Array.isArray(metaUrls) ? metaUrls : [metaUrls]).filter(Boolean);
+  const errors = [];
+  for (const url of list) {
+    try {
+      const meta = updater.normalizePatchMeta(await updateJson(url));
+      if (meta.version !== tag) throw new Error('补丁版本与发布不一致');
+      if (meta.arch && meta.arch !== updater.normalizeArch(process.arch)) {
+        throw new Error('补丁架构（' + meta.arch + '）与当前程序（' + updater.normalizeArch(process.arch) + '）不一致');
+      }
+      result.patch = { version: meta.version, size: meta.size, sha256: meta.sha256, arch: meta.arch, url: asarUrl };
+      result.patchError = '';
+      writePatchMetaCache(tag, meta);
+      return result;
+    } catch (e) {
+      errors.push(e.message || '未知错误');
+    }
+  }
+  const cached = readPatchMetaCache(tag);
+  if (cached && (!cached.arch || cached.arch === updater.normalizeArch(process.arch))) {
+    result.patch = { version: cached.version, size: cached.size, sha256: cached.sha256, arch: cached.arch, url: asarUrl };
+    result.patchError = '';
+    return result;
+  }
+  result.patch = null;
+  const uniq = Array.from(new Set(errors));
+  result.patchError = '增量包信息获取失败（' + (uniq[0] || '网络波动') + '）'
+    + (uniq.length > 1 ? '，已尝试 ' + uniq.length + ' 个来源' : '')
+    + '。可点「检查更新」重试，或直接下载完整安装包';
+  return result;
+}
+
+/* 0.8MB 的补丁重下成本很低，中途被 RST 就整块重来，别让用户看到「下载失败」 */
 function updateDownload(url, dest, total, onProgress) {
+  let attempt = 0;
+  const run = () => updateDownloadOnce(url, dest, total, onProgress).catch(err => {
+    if (!isTransientError(err) || attempt >= 2) throw err;
+    attempt += 1;
+    return new Promise(r => setTimeout(r, 600 * attempt)).then(run);
+  });
+  return run();
+}
+
+function updateDownloadOnce(url, dest, total, onProgress) {
   return new Promise((resolve, reject) => {
     updateRequest(url).then(res => {
       const expected = Number(res.headers['content-length']) || Number(total) || 0;
@@ -1052,7 +1125,9 @@ function registerIpc() {
         result.patchError = '本次发布没有提供增量包，只能下载完整安装包';
         return result;
       }
-      await attachPatch(result, pair.meta.browser_download_url, pair.asar.browser_download_url, tag);
+      await attachPatch(result,
+        [pair.meta.browser_download_url].concat(updater.patchMirrorUrls(tag).meta),
+        pair.asar.browser_download_url, tag);
       return result;
     }
 
@@ -1074,9 +1149,12 @@ function registerIpc() {
       { url: urls.portable, name: decodeURIComponent(urls.portable.split('/').pop()) }
     ];
     for (const item of candidates) {
-      if (await updateHead(item.url)) result.assets.push({ name: item.name, size: 0, url: item.url });
+      // HEAD 也可能被 RST，第二次成功即算数
+      if (await updateHead(item.url) || await updateHead(item.url)) {
+        result.assets.push({ name: item.name, size: 0, url: item.url });
+      }
     }
-    await attachPatch(result, urls.meta, urls.asar, tag);
+    await attachPatch(result, [urls.meta].concat(updater.patchMirrorUrls(tag).meta), urls.asar, tag);
     if (!result.patch && !result.patchError) {
       result.patchError = '增量包信息不可用，请到发布页下载完整安装包';
     }
