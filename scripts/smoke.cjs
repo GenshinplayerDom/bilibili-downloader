@@ -830,6 +830,35 @@ const { execFileSync } = require('node:child_process');
     assert.equal(updCalls.exists, true, '暂存文件必须真的落在磁盘上（旧实现只写了 .part）');
     assert.equal(updCalls.same, true, '暂存文件内容应与下载到的一致');
     assert.match(await page.locator('#update-download').innerText(), /正在安装/, '安装中按钮应锁住');
+
+    // v1.10.9：检查更新失败不能记「今天已查过」。
+    // 旧实现把写时间戳放在链尾的 .then 里，成功失败都会执行，于是一次网络抖动就能把
+    // 启动自动检查压到 24 小时之后——国内连 GitHub 抖一下很常见，用户完全无感。
+    await page.evaluate(() => { try { localStorage.removeItem('bili_update_ts'); } catch (e) { } });
+    await application.evaluate(() => {
+      const req = process.mainModule.require.bind(process.mainModule);
+      const { ipcMain } = req('electron');
+      ipcMain.removeHandler('bili:update-check');
+      ipcMain.handle('bili:update-check', async () => ({ ok: false, error: '模拟 ECONNRESET' }));
+    });
+    await page.locator('#check-update-btn').click();
+    await page.waitForTimeout(700);
+    assert.equal(await page.evaluate(() => localStorage.getItem('bili_update_ts')), null,
+      '检查失败不应写入检查时间戳，否则自动检查会被推迟 24 小时');
+    assert.match(await page.locator('#update-info').innerText(), /模拟 ECONNRESET/, '失败应把原因显示出来');
+    await application.evaluate(() => {
+      const req = process.mainModule.require.bind(process.mainModule);
+      const { ipcMain } = req('electron');
+      ipcMain.removeHandler('bili:update-check');
+      ipcMain.handle('bili:update-check', async () => ({
+        ok: true, current: '1.0.0', latest: '1.0.0', newer: false,
+        assets: [], releaseUrl: '', patch: null, patchError: ''
+      }));
+    });
+    await page.locator('#check-update-btn').click();
+    await page.waitForTimeout(700);
+    const tsAfterOk = await page.evaluate(() => Number(localStorage.getItem('bili_update_ts') || 0));
+    assert.ok(tsAfterOk > 0, '检查成功应记录时间戳，用来做「每天一次」的自动检查');
     await page.locator('#settings-close').click();
 
     // 番剧频道：进来就有推荐，不用先搜索；标题「为你推荐」，可「换一批」，两批不重复
@@ -928,7 +957,7 @@ const { execFileSync } = require('node:child_process');
     assert.match(savedNote, /已保存：resume-check/, '续传应使用刷新后的直链并保存成功，实际备注：' + savedNote + '（下载目录 ' + dlDirNow + '）');
     await closeQueue();
 
-    console.log('PASS: Electron launch, safe title rendering, multi-part link routing, pause/resume, task preservation, collision protection, resume URL refresh, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation, resume URL refresh and upower-exclusive handling.');
+    console.log('PASS: Electron launch, safe title rendering, multi-part link routing, pause/resume, task preservation, collision protection, resume URL refresh, retry, IPC file protection, live language switch, real FFmpeg audio/video mux, PGC bangumi download, standalone UP channel, custom download directory, recommendation rotation, update-check timestamp gate and upower-exclusive handling.');
   } catch (error) {
     if (page) { console.error('Page errors:', errors); console.error(await page.locator('body').innerText().catch(() => '')); }
     throw error;

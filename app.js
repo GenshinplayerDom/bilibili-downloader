@@ -6616,7 +6616,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.9';
+  var APP_VERSION = '1.10.10';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6805,8 +6805,10 @@
     if (manual && infoEl) infoEl.textContent = T('upChecking');
     if (!window.biliAPI || !window.biliAPI.updateCheck) return checkUpdateLegacy(manual);
     updateChecking = true;
+    var checkOk = false;   // 只有真正拿到结果才记时间戳，见下方 finally 的说明
     window.biliAPI.updateCheck().then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || '检查更新失败');
+      checkOk = true;
       if (res.newer) {
         // 正在下载 / 安装时只更新状态，不重渲染打断进度
         if (updatePhase === 'downloading' || updatePhase === 'installing') updateState = res;
@@ -6823,7 +6825,10 @@
       if (infoEl && manual) infoEl.textContent = T('upCheckFail', (err && err.message) || '网络错误');
     }).then(function () {
       updateChecking = false;
-      // 检查真正跑完才记时间戳：请求失败或刚启动就退出，下次仍会重试
+      // 只有检查成功才记时间戳。之前这里无条件写入：一次网络抖动（国内连 GitHub 很常见）
+      // 就会把「今天已经查过」记下来，启动时那个 24 小时闸门随即将自动检查压到明天，
+      // 用户只能手动点——注释写的是「请求失败下次仍会重试」，实际做不到。
+      if (!checkOk) return;
       try { localStorage.setItem(UPDATE_TS_KEY, String(Date.now())); } catch (e) { }
     });
   }

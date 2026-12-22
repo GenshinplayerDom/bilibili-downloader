@@ -706,7 +706,7 @@ function updateHead(url, depth) {
       resolve(res.statusCode === 200);
     });
     req.on('error', () => resolve(false));
-    req.setTimeout(15000, () => { req.destroy(); resolve(false); });
+    req.setTimeout(9000, () => { req.destroy(); resolve(false); });
     req.end();
   });
 }
@@ -1148,12 +1148,16 @@ function registerIpc() {
       { url: urls.setup, name: decodeURIComponent(urls.setup.split('/').pop()) },
       { url: urls.portable, name: decodeURIComponent(urls.portable.split('/').pop()) }
     ];
-    for (const item of candidates) {
+    // 串行探测最坏要 2×2×15s，api.github.com 被墙时（国内常态）用户会盯着转圈一分钟。
+    // 两个资产互不依赖，并发探测即可，单个请求超时也收紧到 9s。
+    const probes = await Promise.all(candidates.map(async item => {
       // HEAD 也可能被 RST，第二次成功即算数
-      if (await updateHead(item.url) || await updateHead(item.url)) {
-        result.assets.push({ name: item.name, size: 0, url: item.url });
-      }
-    }
+      if (await updateHead(item.url) || await updateHead(item.url)) return item;
+      return null;
+    }));
+    probes.forEach(item => {
+      if (item) result.assets.push({ name: item.name, size: 0, url: item.url });
+    });
     await attachPatch(result, [urls.meta].concat(updater.patchMirrorUrls(tag).meta), urls.asar, tag);
     if (!result.patch && !result.patchError) {
       result.patchError = '增量包信息不可用，请到发布页下载完整安装包';

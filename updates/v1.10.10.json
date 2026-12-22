@@ -1,0 +1,9 @@
+{
+  "version": "1.10.10",
+  "arch": "x64",
+  "file": "app.asar",
+  "size": 883320,
+  "sha256": "40394bd34d876b15ef746520c08b35287b6ea8d8df72ca01080896a7366ded6a",
+  "electron": "44.4.5",
+  "builtAt": "2026-12-22T03:23:02.703Z"
+}
