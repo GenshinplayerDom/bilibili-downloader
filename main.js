@@ -3,12 +3,14 @@
 
 const { app, BrowserWindow, ipcMain, session, dialog, shell, safeStorage } = require('electron');
 const path = require('path');
+const os = require('os');
 if (process.env.BILI_DATA_DIR) app.setPath('userData', path.resolve(process.env.BILI_DATA_DIR));
 const fs = require('fs');
 const zlib = require('zlib');
 const childProcess = require('child_process');
 const proxy = require('./server.js');
 const security = require('./lib/security');
+const netReset = require('./lib/net-reset');
 const { CookieStore } = require('./lib/cookie-store');
 const loginProbe = require('./lib/login-probe');
 const { Downloader, DownloadControl } = require('./lib/downloader');
@@ -976,40 +978,25 @@ function registerIpc() {
   ipcHandle('bili:net-reset', function () {
     return new Promise(function (resolve) {
       try {
-        var batPath = path.join(app.getPath('userData'), 'net-reset.bat');
-        var lines = [
-          '@echo off',
-          'chcp 65001 >nul',
-          'echo 正在刷新DNS缓存...',
-          'ipconfig /flushdns',
-          'echo.',
-          'echo 正在释放IP...',
-          'ipconfig /release',
-          'echo.',
-          'echo 正在重新获取IP...',
-          'ipconfig /renew',
-          'echo.',
-          'echo 重置Winsock...',
-          'netsh winsock reset',
-          'echo.',
-          'echo 重置IP堆栈...',
-          'netsh int ip reset',
-          'echo.',
-          'echo 操作完成！请重启电脑生效',
-          'timeout /t 8 >nul'
-        ];
-        fs.writeFileSync(batPath, lines.join('\r\n'), 'utf8');
+        const batPath = path.join(app.getPath('userData'), 'net-reset.bat');
+        const logPath = netReset.defaultLogPath(process.env) || path.join(os.tmpdir(), 'bili-net-reset.log');
+        fs.writeFileSync(batPath, netReset.buildBat(), 'utf8');
+        // 上一次的日志必须清掉：否则用户在 UAC 里点了取消，读到的会是旧结果，又变成「假成功」
+        try { fs.rmSync(logPath, { force: true }); } catch (e) { }
         // netsh reset 需要管理员权限，以 RunAs 弹出 UAC 授权后执行
         childProcess.execFile('powershell.exe', ['-NoProfile', '-Command', 'Start-Process -FilePath "' + batPath + '" -Verb RunAs -Wait'], { windowsHide: true }, function (err) {
-          if (err) {
+          let parsed = null;
+          try { parsed = netReset.parseLog(fs.readFileSync(logPath, 'utf8')); } catch (e) { parsed = null; }
+          if (err && !parsed) {
             // 用户取消 UAC 或执行失败
-            resolve({ ok: false, msg: err && err.message ? err.message : '未获得管理员授权' });
-          } else {
-            resolve({ ok: true, msg: '网络重置已执行，请重启电脑后重新打开软件' });
+            resolve({ ok: false, msg: err && err.message ? err.message : '未获得管理员授权', steps: netReset.summarize(null).steps });
+            return;
           }
+          const summary = netReset.summarize(parsed);
+          resolve({ ok: summary.ok, msg: (err && !summary.ok ? '（授权窗口返回：' + err.message + '）' : '') + summary.msg, steps: summary.steps });
         });
       } catch (e) {
-        resolve({ ok: false, msg: e && e.message ? e.message : '网络重置失败' });
+        resolve({ ok: false, msg: e && e.message ? e.message : '网络重置失败', steps: netReset.summarize(null).steps });
       }
     });
   });

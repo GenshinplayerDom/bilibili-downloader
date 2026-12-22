@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.11-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.12-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.11**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.12**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.11](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.11)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.12](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.12)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.11-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.11/BiliDownloader-1.10.11-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.11-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.11/BiliDownloader-1.10.11-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.11-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.11/BiliDownloader-1.10.11-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.11-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.11/BiliDownloader-1.10.11-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.12-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.12/BiliDownloader-1.10.12-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.12-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.12/BiliDownloader-1.10.12-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.12-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.12/BiliDownloader-1.10.12-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.12-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.12/BiliDownloader-1.10.12-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.11 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.12 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -243,6 +243,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.12**：修「网络重置点了没生效，界面还说成功」——原来只要 UAC 弹窗通过、cmd 退出，主进程就回报「已执行」，完全不看 `ipconfig`/`netsh` 每条命令的真实返回码：网卡是静态 IP 时释放/重新获取必然失败、被安全软件拦掉 `netsh` 也一样，用户却看到「✅ 已执行」。现在脚本逐条把返回码写进日志，执行完读回来逐条判断，界面按 ✔/✖/未执行 列出每一项并点名失败项；取消 UAC 会明确说「没有拿到执行记录，网络设置未改动」。顺带把批处理改成全 ASCII + `chcp 437`，中文 Windows 控制台不再乱码。回归：新增 7 条单测（全成功 / 单项失败 / 中途被杀 / 无日志 / 乱码不影响判断）。
 - **v1.10.11**：修「暂停 / 网络中断时，已经收到的数据被整块丢掉」——分片写入走 1MB 合并缓冲，中止时缓冲区里的数据没有落盘，片内进度（`partial`）也就一直是 0，续传只能从分片开头重来。按默认 8MB 分片、16 线程算，一次暂停最多白下 16MB；网盘类失败重试的场景每次都要重来。现在中止（暂停、断流、取消）前先把缓冲区落盘并记账，续传能精确接着写。回归：新增 `transferAt` 级单测，中止后必须回调节 600 字节；撤掉修复该用例必失败。
 - **v1.10.10**：修「更新检查失败一次，当天就不再自动检查」——写「今天已查过」的时间戳原本放在请求链尾，成功和失败都会执行；国内连 GitHub 抖一下（ECONNRESET 之类）就把时间戳写进去了，启动时那条 24 小时闸门随即生效，界面也不会再自动提示新版本，只能手动点。现在只有真正拿到结果才记时间。同时把 api.github.com 不可用时的兜底探测从串行改成并发，单个 HEAD 超时从 15s 收到 9s，最坏等待从约 60s 降到约 18s。回归：新增冒烟用例「失败不写时间戳 / 成功才写」。
 - **v1.10.9**：修「更新面板报 增量包信息不可用：read ECONNRESET，只能下 180MB 整包」——GitHub 的 release 资产实际落在 `release-assets.githubusercontent.com`，国内线路常被直接重置，而原代码只请求一次，失败就彻底放弃增量更新。现在：① 瞬时错误（ECONNRESET / 超时 / 502-504）按 0.4s / 1s / 2s 退避重试共 4 次；② 元数据增加 jsDelivr 镜像（构建时把 `patch.json` 留档到仓库 `updates/v<版本>.json`），GitHub 直连不通时自动换源；③ 成功取到的元数据按版本缓存在本地，同一版本再次检查时即使断网也能继续走增量；④ 补丁文件下载中途被 RST 也会自动重下（0.8MB，成本可忽略）。

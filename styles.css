@@ -883,6 +883,7 @@ body.no-select { user-select: none; }
 .login-state.logged { color: var(--ok); font-weight: 600; }
 
 .fix-logs {
+  white-space: pre-wrap;   /* 网络重置结果按行列出，默认会折成一行 */
   margin-top: 6px;
   background: #f7f8fa;
   border: 1px solid var(--line);

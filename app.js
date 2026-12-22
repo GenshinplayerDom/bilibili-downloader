@@ -5383,8 +5383,19 @@
     netResetBtn.disabled = true;
     window.biliAPI.netReset().then(function (res) {
       netResetBtn.disabled = false;
-      if (netResetLogs) netResetLogs.textContent = res && res.ok ? ('✅ ' + (res.msg || '网络重置已执行，请重启电脑后重新打开软件')) : ('❌ 网络重置失败：' + (res && res.msg || '未知错误'));
-      showToast(res && res.ok ? '网络重置已执行，请重启电脑生效' : '网络重置失败', res && res.ok ? 'ok' : 'fail');
+      // 逐条列出每个系统命令的真实结果：以前只要 UAC 通过就显示「已执行」，
+      // 静态 IP 的网卡、被安全软件拦掉的 netsh 都会被当成成功。
+      var steps = (res && res.steps) || [];
+      var okCount = steps.filter(function (x) { return x.state === 'ok'; }).length;
+      var lines = [];
+      steps.forEach(function (x) {
+        lines.push((x.state === 'ok' ? '✅ ' : x.state === 'failed' ? '❌ ' : '⏸ ') + x.label +
+          (x.state === 'failed' ? '（返回码 ' + x.rc + '）' : x.state === 'missing' ? '（未执行）' : ''));
+      });
+      var head = res && res.ok ? '✅ ' : (okCount ? '⚠️ ' : '❌ ');
+      if (netResetLogs) netResetLogs.textContent = head + ((res && res.msg) || '未知结果') +
+        (steps.length ? '\n' + lines.join('\n') : '');
+      showToast(res && res.ok ? '网络重置已执行，请重启电脑生效' : (okCount ? '网络重置部分完成' : '网络重置失败'), res && res.ok ? 'ok' : 'warn');
     }).catch(function (e) {
       netResetBtn.disabled = false;
       if (netResetLogs) netResetLogs.textContent = '❌ 网络重置失败：' + (e && e.message || '未知错误');
@@ -6616,7 +6627,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.11';
+  var APP_VERSION = '1.10.12';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
