@@ -4917,6 +4917,24 @@
     return clip;
   }
 
+  /** 把落盘类系统错误翻译成用户能照着做的动作。
+   *  以前磁盘满 / 路径过长 / 无写权限都只显示原始 errno 文案，用户看不出该干什么。 */
+  function translateSaveError(msg) {
+    var text = String(msg || '');
+    if (/ENOSPC|no space left on device/i.test(text)) {
+      return '磁盘空间不足，文件没能保存。请清理下载目录所在的磁盘后点「重试」，已下载的分片会接着用。';
+    }
+    if (/ENAMETOOLONG|name too long|文件名或扩展名太长/i.test(text)) {
+      return '保存路径太长，Windows 无法创建这个文件。请把下载目录换成层级更浅的位置（例如 D:\\下载），然后重试。';
+    }
+    if (/EACCES|EPERM|permission denied|operation not permitted/i.test(text)) {
+      return '没有写入权限：目标文件夹受保护，或文件正被其他程序占用。请关闭占用该文件的播放器/杀毒软件，或换一个下载目录后重试。';
+    }
+    if (/EBUSY/i.test(text)) {
+      return '文件正被其他程序占用，暂时无法写入。请关闭正在播放该文件的程序后点「重试」。';
+    }
+    return '';
+  }
   function handleTaskError(task, err) {
     console.warn('[哔哩下载器] 任务失败：', err);
     if (task.cancelled) { setTaskStatus(task, 'cancelled', T('cancelled')); return; }
@@ -4945,6 +4963,9 @@
       }
       showToast('已取消下载', 'warn');
       return;
+    } else {
+      var saveHint = translateSaveError(msg);
+      if (saveHint) msg = saveHint;
     }
     setTaskStatus(task, 'error', '失败');
     setTaskNote(task, 'fail', msg);
@@ -6655,7 +6676,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.13';
+  var APP_VERSION = '1.10.14';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
