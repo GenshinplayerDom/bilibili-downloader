@@ -242,3 +242,32 @@ test('resume continues inside a half-downloaded chunk instead of restarting it',
   assert.deepEqual(fs.readFileSync(f.dest), big, '续传后文件字节必须完全一致');
   assert.equal(seen[0], have, '续传应从已落盘的偏移继续，不应从分片起点重下');
 });
+
+test('aborted chunk flushes bytes already received', { timeout: 10000 }, async t => {
+  // 分片下到一半被中止（暂停 / 断流）：已写进缓冲区的数据必须先落盘并记账，
+  // 否则片内进度永远是 0，续传只能从分片开头重来。
+  const f = await fixture(t, (req, res) => {
+    const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '');
+    if (!m) return serve(data, req, res);
+    const start = Number(m[1]);
+    const end = Math.min(Number(m[2]), data.length - 1);
+    res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1 });
+    res.write(data.subarray(start, start + 600));
+    // 之后不发数据也不结束：模拟中止发生在分片中间
+  }, { chunkSize: 4000 });
+
+  const work = path.join(f.dir, 'work.bin');
+  const fd = fs.openSync(work, 'w+');
+  const controller = new AbortController();
+  let flushed = 0;
+  const pending = f.downloader
+    .transferAt(f.base, fd, { start: 0, end: 3999 }, data.length, controller.signal, () => {}, 0, bytes => { flushed = bytes; })
+    .catch(error => error);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  controller.abort(new Error('PAUSED'));
+  const error = await pending;
+  fs.closeSync(fd);
+  assert.ok(error instanceof Error, '中止应抛出错误');
+  assert.equal(flushed, 600, '已收到的 600 字节应落盘并回调记账，实际 ' + flushed);
+  assert.equal(fs.statSync(work).size >= 600, true, '工作文件里应真的写进了这段数据');
+});
