@@ -739,7 +739,8 @@ const { execFileSync } = require('node:child_process');
       const bump = current.split('.').map(Number);
       bump[2] = (bump[2] || 0) + 1;
       const latest = bump.join('.');
-      globalThis.__upd = { check: 0, download: 0, apply: 0, payload: null };
+      globalThis.__upd = { check: 0, download: 0, apply: 0, payload: null, latest: latest,
+        newerLatest: latest.split('.').map((n, i) => i === 2 ? Number(n) + 1 : Number(n)).join('.') };
 
       // 真跑一次下载：只把 https.get 换成本地数据，验证落盘用的是 app.bin 而不是 app.asar。
       // （以 .asar 结尾的路径在 Electron 里 existsSync 恒为 false、readFileSync 抛 Invalid package）
@@ -805,6 +806,47 @@ const { execFileSync } = require('node:child_process');
     assert.ok(staged.buf.startsWith('fake-asar-payload-'), '测试数据应为注入的补丁内容');
     assert.match(await page.locator('#update-progress').innerText(), /补丁已就绪/, '下载完成后应提示补丁就绪，等待重启');
     await captureWindow('update-incremental.png');
+    // 已下好的补丁属于旧版本时，检查到再出新版必须丢掉旧暂存、回到「下载更新」。
+    // 旧实现保留 ready 状态：按钮仍是「重启并安装」，点下去拿旧文件对新 sha256 必然校验失败，
+    // 卡在「校验失败 ↔ 补丁已就绪」，连新版本都下不了，只能重启软件。
+    await application.evaluate(() => {
+      const require = process.mainModule.require.bind(process.mainModule);
+      const { ipcMain } = require('electron');
+      const info = globalThis.__upd;
+      const origSha = require('crypto').createHash('sha256').update(info.buf).digest('hex');
+      const cur = '1.0.0';
+      const make = (ver, sha, size) => ({
+        ok: true, current: cur, latest: ver, newer: true, assets: [],
+        releaseUrl: 'https://github.com/x/y/releases/tag/v' + ver,
+        patch: { version: ver, size: size, sha256: sha, url: 'https://github.com/x/y/releases/download/v' + ver + '/app.asar' }
+      });
+      globalThis.__updMacro = {
+        orig: make(info.latest, origSha, info.buf.length),
+        next: make(info.newerLatest, 'a'.repeat(64), 1234)
+      };
+      ipcMain.removeHandler('bili:update-check');
+      ipcMain.handle('bili:update-check', async () => globalThis.__updMacro.next);
+    });
+    await page.locator('#check-update-btn').click();
+    await page.waitForFunction(() => {
+      const b = document.getElementById('update-download');
+      return b && /下载更新/.test(b.textContent || '');
+    }, null, { timeout: 8000 });
+    assert.doesNotMatch(await page.locator('#update-download').innerText(), /重启并安装/,
+      '新版本发布后不能还挂着旧补丁的「重启并安装」');
+    await application.evaluate(() => {
+      const require = process.mainModule.require.bind(process.mainModule);
+      const { ipcMain } = require('electron');
+      ipcMain.removeHandler('bili:update-check');
+      ipcMain.handle('bili:update-check', async () => globalThis.__updMacro.orig);
+    });
+    await page.locator('#check-update-btn').click();
+    await page.waitForTimeout(400);
+    await page.locator('#update-download').click();
+    await page.waitForFunction(() => {
+      const b = document.getElementById('update-download');
+      return b && /重启并安装/.test(b.textContent || '');
+    }, null, { timeout: 8000 });
     // 旧实现里按钮同时挂着 addEventListener 和 onclick，点「重启并安装」会再触发一次下载；
     // 这里直接数 IPC 次数，钉住「一次下载、一次安装」
     await page.locator('#update-download').click();

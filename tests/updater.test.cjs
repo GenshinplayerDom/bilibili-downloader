@@ -215,3 +215,20 @@ test('补丁元数据镜像：走 jsDelivr 留档，拒绝非法版本', () => {
   }
   assert.throws(() => updater.patchMirrorUrls('../../etc'), /版本号/);
 });
+
+test('提权命令：脚本路径带空格也必须整体被引号包住', () => {
+  const cmd = updater.buildElevateCommand('C:\\Users\\John Doe\\AppData\\Roaming\\bili-downloader-client\\update\\apply-update.ps1');
+  // Start-Process 对数组参数是按空格拼接、不补引号的：-File 后必须是带引号的完整路径
+  assert.match(cmd, /-File "C:\\Users\\John Doe\\AppData\\Roaming\\bili-downloader-client\\update\\apply-update\.ps1"/);
+  assert.match(cmd, /-Verb RunAs/);
+  assert.match(cmd, /catch \{ exit 1223 \}/);
+  assert.ok(!/-ArgumentList\s+-NoProfile/.test(cmd), '不能把参数拆成未加引号的数组');
+});
+
+test('提权命令：路径里的单引号被转义，非法路径直接拒绝', () => {
+  const cmd = updater.buildElevateCommand("C:\\Users\\O'Brien\\apply-update.ps1");
+  assert.match(cmd, /ArgumentList '.*O''Brien.*'/);
+  assert.throws(() => updater.buildElevateCommand(''), /不合法/);
+  assert.throws(() => updater.buildElevateCommand('C:\\x\\evil.bat'), /不合法/);
+  assert.throws(() => updater.buildElevateCommand('a.ps1\r\nrm -rf'), /不合法/);
+});

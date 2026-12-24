@@ -6711,7 +6711,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.16';
+  var APP_VERSION = '1.10.17';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');
@@ -6763,6 +6763,14 @@
   function renderUpdateFound(state) {
     var infoEl = updateInfo;
     if (!infoEl) return;
+    // 已下载好的补丁属于旧版本时（比如下好 1.10.16 还没重启，又出了 1.10.17）必须丢弃旧暂存并离开 ready：
+    // 否则按钮仍显示「重启并安装」，点下去拿旧文件对新 sha256 必然校验失败，之后一直卡在
+    // 「校验失败 ↔ 补丁已就绪」，连新版本都下载不了，只能重启软件。
+    if (updateStaged && state && state.latest && updateStaged.version !== state.latest) {
+      updateStaged = null;
+      updatePhase = '';
+      updateErr = '';
+    }
     updateState = state;
     var patch = state && state.patch;
     var html = T('upNewFound', '<b>v' + escHtml(state.latest) + '</b>', 'v' + escHtml(state.current));

@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.16-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.17-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.16**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.17**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.16](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.16)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.17](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.17)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.16-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.16/BiliDownloader-1.10.16-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.16-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.16/BiliDownloader-1.10.16-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.16-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.16/BiliDownloader-1.10.16-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.16-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.16/BiliDownloader-1.10.16-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.17-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.17/BiliDownloader-1.10.17-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.17-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.17/BiliDownloader-1.10.17-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.17-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.17/BiliDownloader-1.10.17-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.17-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.17/BiliDownloader-1.10.17-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.16 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.17 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -243,6 +243,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.17**：专项核查增量更新，修两处会让更新失灵的缺陷——① 下好补丁还没重启时又发布了新版本，旧实现保留 `ready` 状态，按钮仍是「重启并安装」，点下去拿旧文件对新 sha256 必然校验失败，之后一直卡在「校验失败 ↔ 补丁已就绪」，连新版本都下载不了，只能重启软件；现在检查更新发现版本变了会丢掉旧暂存、回到「下载更新」。② 安装目录不可写（装到 `Program Files`）时会走 UAC 提权，旧实现把 `Start-Process -ArgumentList` 当成数组传参——它按空格拼接、不给路径补引号，用户名带空格（`C:\Users\John Doe\...`）时 `-File` 后面的路径被截断，提权窗口一闪而过、应用却被父进程关掉，版本纹丝不动；现在整体拼成带引号的参数串（`buildElevateCommand`）。同时实测了线上全链路：`releases/latest` 跳转 → 补丁元数据（发布资产与 jsDelivr 两节点均 200 且内容一致）→ asar 下载 900,599 字节、sha256 与元数据及便携包内文件逐字节一致。回归：新增 2 条提权命令单测 + 1 条冒烟用例（跨版本暂存态必须重置）。
 - **v1.10.16**：修「弹幕下下来是个打不开的文件，界面却说已附带下载」——`bili:fetch-danmaku` 把接口响应原样写成 `.xml`，接口被风控返回 HTML/JSON、或返回 gzip/deflate 压缩体时，用户得到一个二进制或报错页文件，任务备注照样显示「已附带下载：弹幕」。现在新增 `lib/danmaku.js`：落盘前校验内容（自动解 gzip/deflate/brotli，只认含 `<i>`/`<?xml` 且 ≥100 字节的文本），不合格就删除文件并如实提示「弹幕未保存（原因）」；字幕没找到时也会写「未找到可用字幕」，不再保留「正在下载附带弹幕…」的旧状态。回归：新增 5 条单测（正常/压缩/错误页/空内容）。
 - **v1.10.15**：修「点暂停没反应，一键暂停还骗人」——音视频合并阶段（`control.phase='merging'`）主进程的 `pause()` 直接返回 false，渲染进程拿到 `ok:false` 后什么都不做，界面没有任何反馈；「暂停全部」更是把每个按钮点一遍就无条件弹「已暂停 N 个任务」，没暂停成功也照样报数。现在：① 主进程用 `pauseOutcome()` 回传真实原因（`merging`/`cancelled`/`missing`），② 单任务暂停失败时提示「正在合并音视频，这一步无法暂停；合并完成后会自动保存，请稍等几秒」，③「暂停全部」改为逐个请求并统计真实结果，合并中的任务单独说明「N 个正在合并，需等合并完成」。回归：新增 2 条单测（暂停原因三态 + 文案映射）。
 - **v1.10.14**：修「中文长标题下载到 99% 突然保存失败」——Linux/macOS 的单个文件名上限是 **255 字节**而不是 255 字符，150 个汉字就是 450 字节，旧文件名规则按字符截断，长中文标题必然撞 `ENAMETOOLONG`，任务只显示一句 errno；Windows 上则是「几百字标题 + 多层下载目录」越过 260 字符上限同样失败。现在文件名按字节裁剪（保留扩展名、不切坏字符），Windows 额外按「目录 + 文件名 ≤ 255 字符」收口，并给重名后缀留位；同时把 `ENOSPC`（磁盘满）/`ENAMETOOLONG`/`EACCES`/`EBUSY` 翻译成能照着做的提示（清磁盘后重试、换更浅的目录、关掉占用文件的程序），不再丢 errno 原文。回归：新增 7 条单测（字节裁剪、Windows 上限、冲突不覆盖、四类错误文案、误判排除）。

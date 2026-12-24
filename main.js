@@ -1247,9 +1247,7 @@ function registerIpc() {
       }
       // Program Files 下要管理员权限：拉起 UAC，并等用户做完决定再退出。
       // 用户点「否」时 PowerShell 会以非 0 退出，这里把结果回给界面，保持当前版本不变。
-      const inner = args.map(a => "'" + String(a).replace(/'/g, "''") + "'").join(',');
-      const launch = 'try { Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ' + inner +
-        ' -ErrorAction Stop } catch { exit 1223 }';
+      const launch = updater.buildElevateCommand(scriptPath);
       const code = await new Promise(function (resolve) {
         const child = childProcess.spawn('powershell.exe', ['-NoProfile', '-Command', launch], { windowsHide: true, stdio: 'ignore' });
         const timer = setTimeout(function () { try { child.kill(); } catch (e) {} resolve(-1); }, 60000);
