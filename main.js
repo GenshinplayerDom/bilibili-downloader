@@ -985,8 +985,12 @@ function registerIpc() {
         fs.writeFileSync(batPath, netReset.buildBat(), 'utf8');
         // 上一次的日志必须清掉：否则用户在 UAC 里点了取消，读到的会是旧结果，又变成「假成功」
         try { fs.rmSync(logPath, { force: true }); } catch (e) { }
-        // netsh reset 需要管理员权限，以 RunAs 弹出 UAC 授权后执行
-        childProcess.execFile('powershell.exe', ['-NoProfile', '-Command', 'Start-Process -FilePath "' + batPath + '" -Verb RunAs -Wait'], { windowsHide: true }, function (err) {
+        // netsh reset 需要管理员权限，以 RunAs 弹出 UAC 授权后执行。
+        // 别用 -Command 内联带引号脚本：batPath 含中文（哔哩下载器）或空格时，Node 的 spawn/execFile
+        // 在 Windows 上会把内部双引号转义成 \"，PowerShell 解析规则与 C 运行时不一致，UAC 一闪而过、
+        // 脚本根本没跑起来。与增量更新提权是同一类问题，统一走 -EncodedCommand。
+        const launch = 'Start-Process -FilePath "' + String(batPath).replace(/"/g, '') + '" -Verb RunAs -Wait';
+        childProcess.execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', updater.encodePsCommand(launch)], { windowsHide: true }, function (err) {
           let parsed = null;
           try { parsed = netReset.parseLog(fs.readFileSync(logPath, 'utf8')); } catch (e) { parsed = null; }
           if (err && !parsed) {

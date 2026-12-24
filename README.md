@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.19-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.20-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.19**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.20**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.19](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.19)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.20](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.20)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.19-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.19/BiliDownloader-1.10.19-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.19-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.19/BiliDownloader-1.10.19-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.19-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.19/BiliDownloader-1.10.19-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.19-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.19/BiliDownloader-1.10.19-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.20-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.20/BiliDownloader-1.10.20-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.20-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.20/BiliDownloader-1.10.20-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.20-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.20/BiliDownloader-1.10.20-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.20-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.20/BiliDownloader-1.10.20-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.19 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.20 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -243,6 +243,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.20**：同步修「一键网络重置」的同一处提权引号缺陷——上一版只修了增量更新的提权，`bili:net-reset` 仍在用 `-Command` 内联带引号的 PowerShell（`Start-Process -FilePath "…\net-reset.bat" -Verb RunAs -Wait`），`net-reset.bat` 路径含中文 （安装目录「哔哩下载器」）时会被 Node 的引号转义破坏，UAC 一闪而过、脚本没跑，界面却可能报成功。现同样改为 `-EncodedCommand` 传递，取消授权 / 执行失败仍按旧逻辑如实反馈。
 - **v1.10.19**：修「点击重启并更新后程序直接关闭，却没更新、没重启」。根因在提权分支用 `-Command` 内联带引号脚本：Node 的 `spawn` 在 Windows 上会把内部双引号转义成 `\"`，而 PowerShell 对它的还原规则与 C 运行时不一致，路径含空格或中文时提权窗口一闪而过、脚本根本没跑起来，外层却按 `exit 0` 退出并关了应用。改为 `-EncodedCommand`（UTF-16LE Base64）彻底绕开引号；同时把「备份→覆盖 app.asar」包进同一个 try-catch，重启失败只记日志不再让脚本半途崩掉，并在旧进程退出后多等 500ms 让渲染/GPU 子进程释放文件句柄，避免「文件被占用」导致替换失败。新增 2 条单测并用 PowerShell 端到端跑通替换→重启→清理。
 - **v1.10.18**：修「字幕被保存成 HTML 错误页还报成功」——1.10.16 只校验了弹幕，字幕那条路径仍是把 `x/player/v2` 返回的地址内容原样写成 `.srt`：接口被风控返回 HTML / `{"code":-352,...}` 时，用户得到一个打不开的 `.srt`，任务备注照样写「已附带下载：字幕」。现在 `normalizeSubtitle()` 只接受含 `body` 数组的 JSON 并转成 SRT，`body` 为空 / 非 JSON / 错误页一律删掉文件并提示「字幕未保存（原因）」。顺带修「导出视频信息」：封面下载失败时旧实现直接报「导出失败」，可 JSON 其实已经写好了，还留下一个 0 字节的 .jpg；现在 JSON 正常交付，封面失败只单独说明。回归：新增 3 条字幕单测。
 - **v1.10.17**：专项核查增量更新，修两处会让更新失灵的缺陷——① 下好补丁还没重启时又发布了新版本，旧实现保留 `ready` 状态，按钮仍是「重启并安装」，点下去拿旧文件对新 sha256 必然校验失败，之后一直卡在「校验失败 ↔ 补丁已就绪」，连新版本都下载不了，只能重启软件；现在检查更新发现版本变了会丢掉旧暂存、回到「下载更新」。② 安装目录不可写（装到 `Program Files`）时会走 UAC 提权，旧实现把 `Start-Process -ArgumentList` 当成数组传参——它按空格拼接、不给路径补引号，用户名带空格（`C:\Users\John Doe\...`）时 `-File` 后面的路径被截断，提权窗口一闪而过、应用却被父进程关掉，版本纹丝不动；现在整体拼成带引号的参数串（`buildElevateCommand`）。同时实测了线上全链路：`releases/latest` 跳转 → 补丁元数据（发布资产与 jsDelivr 两节点均 200 且内容一致）→ asar 下载 900,599 字节、sha256 与元数据及便携包内文件逐字节一致。回归：新增 2 条提权命令单测 + 1 条冒烟用例（跨版本暂存态必须重置）。
