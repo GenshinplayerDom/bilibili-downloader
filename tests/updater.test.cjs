@@ -232,3 +232,30 @@ test('提权命令：路径里的单引号被转义，非法路径直接拒绝',
   assert.throws(() => updater.buildElevateCommand('C:\\x\\evil.bat'), /不合法/);
   assert.throws(() => updater.buildElevateCommand('a.ps1\r\nrm -rf'), /不合法/);
 });
+
+test('提权命令编码：-EncodedCommand 用 UTF-16LE Base64，中文路径可往返', () => {
+  const launch = updater.buildElevateCommand('C:\\Users\\qiao\\AppData\\Roaming\\哔哩下载器\\update\\apply-update.ps1');
+  const enc = updater.encodePsCommand(launch);
+  assert.ok(/^[A-Za-z0-9+/]+={0,2}$/.test(enc), '必须是 Base64');
+  // PowerShell -EncodedCommand 要求 UTF-16LE 编码：解码回来必须和原文一致
+  const back = Buffer.from(enc, 'base64').toString('utf16le');
+  assert.strictEqual(back, launch, '编码必须能无损还原（含中文与引号）');
+  assert.ok(enc.length > 0);
+});
+
+test('应用脚本：备份/覆盖/重启都包在 try-catch，失败不再静默退出', () => {
+  const script = updater.buildApplyScript({
+    pid: 4321,
+    stagedAsar: 'C:\\tmp\\app.bin',
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe'
+  });
+  // 备份 + 覆盖必须在同一 try 块里，任何一步失败走 Fail（弹窗 + 恢复 + 重启），而不是 $ErrorActionPreference=Stop 下静默退出
+  assert.match(script, /try \{\r?\n  if \(\$hadTarget\) \{ Copy-Item -LiteralPath \$target -Destination \$backup -Force -ErrorAction Stop \}/);
+  assert.match(script, /Copy-Item -LiteralPath \$staged -Destination \$target -Force -ErrorAction Stop/);
+  assert.match(script, /\} catch \{ Fail \("替换失败："/);
+  // 重启也要兜底：asar 已经换好了，重启失败只写日志，不能再让脚本半途崩掉
+  assert.match(script, /try \{ Start-Process -FilePath \$exe -ErrorAction Stop \} catch \{ Write-Log \("重启失败："/);
+  // 等主进程退出后留 500ms 给渲染/GPU 子进程释放 app.asar 句柄
+  assert.match(script, /Start-Sleep -Milliseconds 500/);
+});
