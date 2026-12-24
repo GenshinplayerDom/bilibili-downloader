@@ -4764,7 +4764,7 @@
         if (r.srt) parts.push('字幕');
         var warns = [];
         if (wantDm && !r.danmaku) warns.push('弹幕未保存' + (r.danmakuError ? '（' + r.danmakuError + '）' : ''));
-        if (wantSub && !r.srt) warns.push('未找到可用字幕');
+        if (wantSub && !r.srt) warns.push('字幕未保存' + (r.subtitleError ? '（' + r.subtitleError + '）' : '（未找到可用字幕）'));
         if (warns.length) {
           setTaskNote(task, 'warn', (parts.length ? '已附带下载：' + parts.join('、') + '；' : '') + warns.join('；'));
         } else if (parts.length) {
@@ -6540,7 +6540,7 @@
     var fn = safeName(current.title) + '_info';
     if (window.biliAPI && window.biliAPI.exportInfo) {
       window.biliAPI.exportInfo({ filename: fn, info: info, coverUrl: current.pic }).then(function (r) {
-        if (r && r.ok) showToast('✅ 已导出信息' + (r.cover ? ' + 封面' : '') + '：' + r.json, 'ok');
+        if (r && r.ok) showToast('✅ 已导出信息' + (r.cover ? ' + 封面' : (r.coverError ? '（封面未导出：' + r.coverError + '）' : '')) + '：' + r.json, 'ok');
         else showToast('❌ ' + ((r && r.error) || '导出失败'), 'fail');
       }).catch(function () { showToast('❌ 导出失败', 'fail'); });
     } else {
@@ -6711,7 +6711,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.17';
+  var APP_VERSION = '1.10.18';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

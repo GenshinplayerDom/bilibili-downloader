@@ -42,3 +42,39 @@ test('空内容 / 过短内容判失败', () => {
   assert.strictEqual(tiny.ok, false);
   assert.match(tiny.reason, /不完整/);
 });
+
+/* ---- 字幕校验（与弹幕同一类缺陷：接口错误页被原样写成 .srt） ---- */
+const { normalizeSubtitle, srtTime } = require('../lib/danmaku');
+
+test('合法字幕 JSON 被转成 SRT（时间戳按毫秒基准）', () => {
+  const r = normalizeSubtitle(JSON.stringify({
+    body: [
+      { from: 1.5, to: 3.25, content: '第一句' },
+      { from: 3600, to: 3601, content: '第二句' }
+    ]
+  }));
+  assert.strictEqual(r.ok, true);
+  assert.match(r.srt, /^1\r?\n00:00:01,500 --> 00:00:03,250\r?\n第一句/);
+  assert.match(r.srt, /2\r?\n01:00:00,000 --> 01:00:01,000\r?\n第二句/);
+  assert.strictEqual(srtTime(0), '00:00:00,000');
+});
+
+test('字幕接口返回 HTML 错误页 / 风控 JSON 必须判失败', () => {
+  const html = normalizeSubtitle('<!DOCTYPE html><html><body>412 Precondition Failed</body></html>');
+  assert.strictEqual(html.ok, false);
+  assert.match(html.reason, /非字幕内容/);
+  const risk = normalizeSubtitle('{"code":-352,"message":"风控校验失败"}');
+  assert.strictEqual(risk.ok, false);
+  const notJson = normalizeSubtitle('这不是 JSON');
+  assert.strictEqual(notJson.ok, false);
+});
+
+test('字幕 body 为空 / 纯数字（弹幕 ID）分别判失败与跳过', () => {
+  const empty = normalizeSubtitle('{"body":[]}');
+  assert.strictEqual(empty.ok, false);
+  assert.match(empty.reason, /0 条/);
+  const id = normalizeSubtitle('123456789');
+  assert.strictEqual(id.ok, true);
+  assert.strictEqual(id.skip, 'danmaku-id');
+  assert.strictEqual(normalizeSubtitle('').ok, false);
+});

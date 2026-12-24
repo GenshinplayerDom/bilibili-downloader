@@ -1018,14 +1018,27 @@ function registerIpc() {
       var jsonPath = security.reserveOutput(dir, base + '.json');
       fs.writeFileSync(jsonPath, JSON.stringify(data.info || {}, null, 2), 'utf8');
       var coverPath = null;
+      var coverError = '';
       if (data.coverUrl) {
         coverPath = security.reserveOutput(dir, base + '.jpg');
         // 封面为小图，用直连下载（GET + UA/Referer + 禁压缩）而非分片下载器：
-        // 避免 Range/probe 对图片 CDN 的兼容问题与额外往返开销
-        await directDownload(data.coverUrl, coverPath);
-        if (!fs.existsSync(coverPath) || fs.statSync(coverPath).size < 100) { coverPath = null; }
+        // 避免 Range/probe 对图片 CDN 的兼容问题与额外往返开销。
+        // 封面失败不能连累已写好的 JSON：旧实现直接抛到外层 catch，
+        // 界面显示「导出失败」，可 JSON 其实已在磁盘上，还多留一个 0 字节的 .jpg。
+        try {
+          await directDownload(data.coverUrl, coverPath);
+          if (!fs.existsSync(coverPath) || fs.statSync(coverPath).size < 100) {
+            try { fs.unlinkSync(coverPath); } catch (e2) { }
+            coverPath = null;
+            coverError = '封面内容为空';
+          }
+        } catch (e) {
+          try { fs.unlinkSync(coverPath); } catch (e2) { }
+          coverPath = null;
+          coverError = (e && e.message) || '封面下载失败';
+        }
       }
-      return { ok: true, json: jsonPath, cover: coverPath };
+      return { ok: true, json: jsonPath, cover: coverPath, coverError: coverError };
     } catch (e) { return { ok: false, error: e.message }; }
   });
 
@@ -1053,31 +1066,28 @@ function registerIpc() {
         }
       }
       var srtPath = null;
+      var subError = '';
       if (payload.subUrl) {
         srtPath = security.reserveOutput(dir, base + '.srt');
         try {
           await directDownload(payload.subUrl, srtPath);
-          var txt = fs.readFileSync(srtPath, 'utf8').trim();
-          var j = null;
-          try { j = JSON.parse(txt); } catch (e) { }
-          if (j && Array.isArray(j.body)) {
-            var lines = j.body.map(function (b, i) {
-              var fmt = function (t) {
-                var d = new Date(Number(t) * 1000);
-                return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0') + ':' +
-                  String(d.getUTCSeconds()).padStart(2, '0') + ',' + String(d.getUTCMilliseconds()).padStart(3, '0');
-              };
-              return (i + 1) + '\n' + fmt(b.from || 0) + ' --> ' + fmt(b.to || 0) + '\n' + String(b.content || '') + '\n';
-            });
-            fs.writeFileSync(srtPath, lines.join('\n'), 'utf8');
-          } else if (/^\d+$/.test(txt)) {
-            // 纯数字 = 弹幕 ID 而非字幕，删除
-            fs.unlinkSync(srtPath);
+          // 与弹幕同级校验：接口返回 HTML 错误页 / 风控 JSON 时不能原样留成 .srt 还报成功
+          const sub = danmaku.normalizeSubtitle(fs.readFileSync(srtPath, 'utf8'));
+          if (sub.ok && sub.srt) {
+            fs.writeFileSync(srtPath, sub.srt, 'utf8');
+          } else {
+            try { fs.unlinkSync(srtPath); } catch (e) { }
             srtPath = null;
+            if (sub.ok && sub.skip === 'danmaku-id') subError = '接口返回的是弹幕 ID，暂无可用字幕';
+            else subError = sub.reason || '字幕内容不可用';
           }
-        } catch (e) { srtPath = null; }
+        } catch (e) {
+          try { fs.unlinkSync(srtPath); } catch (e2) { }
+          srtPath = null;
+          subError = (e && e.message) || '字幕下载失败';
+        }
       }
-      return { ok: true, danmaku: dmPath, srt: srtPath, danmakuError: dmError };
+      return { ok: true, danmaku: dmPath, srt: srtPath, danmakuError: dmError, subtitleError: subError };
     } catch (e) { return { ok: false, error: e.message }; }
   });
 
