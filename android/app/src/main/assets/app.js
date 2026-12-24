@@ -4762,11 +4762,20 @@
         var parts = [];
         if (r.danmaku) parts.push('弹幕');
         if (r.srt) parts.push('字幕');
-        if (parts.length) setTaskNote(task, 'ok', '已附带下载：' + parts.join('、'));
+        var warns = [];
+        if (wantDm && !r.danmaku) warns.push('弹幕未保存' + (r.danmakuError ? '（' + r.danmakuError + '）' : ''));
+        if (wantSub && !r.srt) warns.push('未找到可用字幕');
+        if (warns.length) {
+          setTaskNote(task, 'warn', (parts.length ? '已附带下载：' + parts.join('、') + '；' : '') + warns.join('；'));
+        } else if (parts.length) {
+          setTaskNote(task, 'ok', '已附带下载：' + parts.join('、'));
+        }
       } else if (r && r.error) {
         setTaskNote(task, 'warn', '附带下载失败：' + r.error);
       }
-    }).catch(function () { });
+    }).catch(function (e) {
+      setTaskNote(task, 'warn', '附带下载失败：' + (e && e.message ? e.message : '未知错误'));
+    });
   }
 
   function downloadAudio(task) {
@@ -6702,7 +6711,7 @@
     });
   }
   // v1.5：自动更新——检测 GitHub Releases 最新版
-  var APP_VERSION = '1.10.15';
+  var APP_VERSION = '1.10.16';
   var UPDATE_TS_KEY = 'bili_update_ts';
   var updateInfo = $('update-info');
   var appVersionEl = $('app-version');

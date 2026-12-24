@@ -14,6 +14,7 @@ const netReset = require('./lib/net-reset');
 const { CookieStore } = require('./lib/cookie-store');
 const loginProbe = require('./lib/login-probe');
 const { Downloader, DownloadControl, pauseOutcome } = require('./lib/downloader');
+const danmaku = require('./lib/danmaku');
 const updater = require('./lib/updater');
 const { pathToFileURL } = require('url');
 const downloader = new Downloader({ cookie: () => proxy.buildCookie(), connections: 64 });
@@ -1034,9 +1035,22 @@ function registerIpc() {
       var dir = getDownloadDir();
       var base = safeName(payload.filename || 'danmaku');
       var dmPath = null;
+      var dmError = '';
       if (payload.danmaku !== false) {
         dmPath = security.reserveOutput(dir, base + '.xml');
         await directDownload('https://api.bilibili.com/x/v1/dm/list.so?oid=' + encodeURIComponent(payload.cid), dmPath);
+        // 接口被风控时会给 HTML/JSON，压缩时是二进制：不校验就会留下一个打不开的 .xml 还报成功
+        const raw = fs.readFileSync(dmPath);
+        const checked = danmaku.normalizeDanmaku(raw);
+        if (checked.ok) {
+          if (checked.xml.length !== raw.toString('utf8').length || !raw.equals(Buffer.from(checked.xml, 'utf8'))) {
+            fs.writeFileSync(dmPath, checked.xml, 'utf8');
+          }
+        } else {
+          try { fs.unlinkSync(dmPath); } catch (e) { }
+          dmPath = null;
+          dmError = checked.reason;
+        }
       }
       var srtPath = null;
       if (payload.subUrl) {
@@ -1063,7 +1077,7 @@ function registerIpc() {
           }
         } catch (e) { srtPath = null; }
       }
-      return { ok: true, danmaku: dmPath, srt: srtPath };
+      return { ok: true, danmaku: dmPath, srt: srtPath, danmakuError: dmError };
     } catch (e) { return { ok: false, error: e.message }; }
   });
 
