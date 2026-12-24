@@ -274,3 +274,51 @@ test('应用脚本：备份/覆盖/重启都包在 try-catch，失败不再静�
   // 等主进程退出后留 500ms 给渲染/GPU 子进程释放 app.asar 句柄
   assert.match(script, /Start-Sleep -Milliseconds 500/);
 });
+
+test('就绪握手：脚本开头先写 ready 标记，且不再出现 null 行', () => {
+  const script = updater.buildApplyScript({
+    pid: 4321,
+    stagedAsar: 'C:\\tmp\\app.bin',
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe',
+    readyPath: 'C:\\Users\\qiao\\AppData\\Roaming\\bili-downloader-client\\update\\apply-ready.tmp'
+  });
+  const first = script.split(/\r?\n/)[0];
+  assert.strictEqual(first, '$ErrorActionPreference = "Stop"');
+  assert.match(script.split(/\r?\n/)[1], /^try \{ Add-Content -LiteralPath 'C:\\Users\\qiao\\AppData\\Roaming\\bili-downloader-client\\update\\apply-ready\.tmp' -Value "ok" -Encoding ASCII/, 'ready 标记必须在脚本最前面写入');
+  assert.ok(!/\r?\nnull\r?\n/.test(script), '不能把 null 拼进脚本');
+  assert.ok(script.indexOf('apply-ready.tmp') < script.indexOf('Get-Process -Id $pid0'), '先握手再等旧进程退出');
+  // 没传 readyPath 时不应出现 Add-Content ready 行
+  const noReady = updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' });
+  assert.ok(!/apply-ready/.test(noReady));
+});
+
+test('脚本自清理：提权模式没有磁盘脚本路径，不能把空字符串传给 -LiteralPath', () => {
+  const script = updater.buildApplyScript({ pid: 1, stagedAsar: 'a/app.bin', targetAsar: 'b/app.asar', exePath: 'c.exe' });
+  assert.match(script, /\$self = \$MyInvocation\.MyCommand\.Path/);
+  assert.match(script, /if \(\$self\) \{ Remove-Item -LiteralPath \$self -Force -ErrorAction SilentlyContinue \}/);
+  assert.ok(!/Remove-Item -LiteralPath \$MyInvocation\.MyCommand\.Path/.test(script));
+});
+
+test('waitForFile：出现即真、超时为假、取消立即假', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-ready-'));
+  const file = path.join(dir, 'apply-ready.tmp');
+  // 一开始不存在 → 超时返回 false
+  assert.strictEqual(await updater.waitForFile(file, 120, 30), false);
+  // 延迟写文件 → 能等到
+  setTimeout(() => fs.writeFileSync(file, 'ok'), 60);
+  assert.strictEqual(await updater.waitForFile(file, 2000, 30), true);
+  // 已存在立即返回
+  const t0 = Date.now();
+  assert.strictEqual(await updater.waitForFile(file, 2000, 30), true);
+  assert.ok(Date.now() - t0 < 200, '文件已存在时不应空等');
+  // 取消时立刻返回 false
+  fs.unlinkSync(file);
+  const t1 = Date.now();
+  assert.strictEqual(await updater.waitForFile(file, 5000, 30, () => true), false);
+  assert.ok(Date.now() - t1 < 200, '取消后应立即返回');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

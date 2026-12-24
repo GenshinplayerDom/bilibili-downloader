@@ -1254,7 +1254,6 @@ function registerIpc() {
         readyPath: readyPath
       });
       const scriptPath = path.join(updateWorkDir(), 'apply-update.ps1');
-      fs.writeFileSync(scriptPath, '\ufeff' + script, 'utf8');
       const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath];
       const writable = updater.isWritableDir(targets.resources);
       if (writable) {
@@ -1262,29 +1261,31 @@ function registerIpc() {
         // detached:true 会让 PowerShell 进程被创建却不执行 -File 脚本（实测稳定复现），
         // 结果脚本从未运行、应用却已退出。改为非 detached + 就绪握手：脚本一启动就写
         // ready 标记，主进程确认脚本已真正运行后才退出；spawn 失败或超时则返回失败，程序不退出。
+        fs.writeFileSync(scriptPath, '\ufeff' + script, 'utf8');
         try { fs.unlinkSync(readyPath); } catch (_) {}
         const child = childProcess.spawn('powershell.exe', args, { stdio: 'ignore', windowsHide: true });
         let spawnError = '';
         child.on('error', function (e) { spawnError = (e && e.message) || '无法启动更新脚本'; });
         child.unref();
-        const ready = await new Promise(function (resolve) {
-          const deadline = Date.now() + 8000;
-          (function poll() {
-            if (spawnError) return resolve(false);
-            if (fs.existsSync(readyPath)) return resolve(true);
-            if (Date.now() > deadline) return resolve(false);
-            setTimeout(poll, 100);
-          })();
-        });
+        const ready = await updater.waitForFile(readyPath, 8000, 100, function () { return !!spawnError; });
         if (!ready) {
+          // 超时 = 脚本可能还在被安全软件扫描/慢启动：必须把它结束掉并清掉脚本与标记。
+          // 否则这里报「更新失败」、程序没退出，几秒后迟到的脚本却会开始等旧进程退出，
+          // 超时后 Fail 再拉起一个窗口；或用户随后手动关软件时被它偷偷替换文件。
+          try { child.kill(); } catch (_) {}
+          try { fs.unlinkSync(readyPath); } catch (_) {}
+          try { fs.unlinkSync(scriptPath); } catch (_) {}
           return { ok: false, error: spawnError || '更新脚本未能启动（可能被安全软件拦截），请重试或改用完整安装包' };
         }
+        try { fs.unlinkSync(readyPath); } catch (_) {}
         app.quit();
         return { ok: true, elevated: false };
       }
       // Program Files 下要管理员权限：拉起 UAC，并等用户做完决定再退出。
       // 用户点「否」时 PowerShell 会以非 0 退出，这里把结果回给界面，保持当前版本不变。
-      // 脚本内容本身经 -EncodedCommand 编码传递，路径只作为脚本里的字面量，不经过命令行解析。
+      // 脚本内容本身经 -EncodedCommand 编码传递，路径只作为脚本里的字面量，不经过命令行解析，
+      // 因此提权模式不需要写 apply-update.ps1 到磁盘。
+      try { fs.unlinkSync(readyPath); } catch (_) {}
       const launch = updater.buildElevateCommand(script);
       const code = await new Promise(function (resolve) {
         const child = childProcess.spawn('powershell.exe', ['-NoProfile', '-EncodedCommand', updater.encodePsCommand(launch)], { windowsHide: true, stdio: 'ignore' });
@@ -1295,6 +1296,13 @@ function registerIpc() {
       if (code !== 0) {
         throw new Error(code === 1223 ? '已取消管理员授权，当前版本没有改动' : '无法启动安装程序，请改用完整安装包');
       }
+      // 外层 exit 0 只说明「提权进程已拉起」，用户点了「是」之后还要等提权脚本真的开始执行
+      // （它会先写 ready 标记），确认握手成功再退出，否则提权窗口一闪而过时程序已经关了。
+      const elevatedReady = await updater.waitForFile(readyPath, 15000, 150);
+      if (!elevatedReady) {
+        throw new Error('更新脚本未能启动（可能被安全软件拦截），请重试或改用完整安装包');
+      }
+      try { fs.unlinkSync(readyPath); } catch (_) {}
       setTimeout(function () { app.quit(); }, 300);
       return { ok: true, elevated: true };
     } catch (e) {
