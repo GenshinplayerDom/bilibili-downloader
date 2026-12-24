@@ -1,10 +1,10 @@
 # 哔哩下载器 · GenshinplayerDom
 
-[![release](https://img.shields.io/badge/release-v1.10.21-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
+[![release](https://img.shields.io/badge/release-v1.10.22-ff6699)](https://github.com/GenshinplayerDom/bilibili-downloader/releases/latest)
 [![platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Android-4c8bf5)](#下载与安装)
 [![license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
-B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.21**。
+B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用原生 WebView 与下载桥，另附一份油猴脚本。当前版本 **1.10.22**。
 
 > 本项目基于 **MIT License** 开源。请保留署名「GenshinplayerDom」，并遵循协议条款。
 
@@ -21,14 +21,14 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 下载与安装
 
-最新版本：**[v1.10.21](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.21)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
+最新版本：**[v1.10.22](https://github.com/GenshinplayerDom/bilibili-downloader/releases/tag/v1.10.22)** ｜ [全部发布](https://github.com/GenshinplayerDom/bilibili-downloader/releases)
 
 | 文件 | 适用场景 | 大小 |
 | --- | --- | --- |
-| [BiliDownloader-1.10.21-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.21/BiliDownloader-1.10.21-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
-| [BiliDownloader-1.10.21-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.21/BiliDownloader-1.10.21-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
-| [BiliDownloader-1.10.21-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.21/BiliDownloader-1.10.21-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
-| [BiliDownloader-1.10.21-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.21/BiliDownloader-1.10.21-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
+| [BiliDownloader-1.10.22-x64-Setup.exe](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.22/BiliDownloader-1.10.22-x64-Setup.exe) | 64 位 Windows 安装版（**1.10.0 / 1.10.1 用户请装这个**；1.10.2 及以后可直接在软件内增量更新） | 179.0 MB |
+| [BiliDownloader-1.10.22-x64-portable.zip](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.22/BiliDownloader-1.10.22-x64-portable.zip) | 64 位免安装便携版 | 179.5 MB |
+| [BiliDownloader-1.10.22-x64-app.asar](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.22/BiliDownloader-1.10.22-x64-app.asar) | 增量补丁（软件内自动使用） | 0.8 MB |
+| [BiliDownloader-1.10.22-x64-patch.json](https://github.com/GenshinplayerDom/bilibili-downloader/releases/download/v1.10.22/BiliDownloader-1.10.22-x64-patch.json) | 补丁元数据（版本 / 大小 / sha256 / 架构） | 1 KB |
 
 - 系统要求：64 位 Windows 10 / 11。
 - 安装版与便携版都内置 FFmpeg，无需额外安装；便携版解压即用，配置与下载记录写在用户目录。
@@ -37,7 +37,7 @@ B 站视频 / 音频下载器。Windows 端基于 Electron，Android 端使用�
 
 ## 界面预览
 
-以下截图来自 **v1.10.21 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
+以下截图来自 **v1.10.22 实际运行界面**（1440 宽度窗口，未登录状态，内容为线上实时数据）。
 
 ### 热门推荐
 
@@ -243,6 +243,7 @@ cd android
 
 ## 版本历史
 
+- **v1.10.22**：修「支持作者」收款码图片在安装版里丢失——`package.json` 的 `build.files` 漏掉了 `assets/**`，开发态直接读源码目录能显示，但打进 `app.asar` 后 `assets/qr-wechat.png`、`assets/qr-alipay.jpg` 不在包内，弹窗里两张收款码全空白。现把 `assets/**` 加入打包清单；`scripts/check.cjs` 增加打包清单防护（扫描 `index.html` / `styles.css` 引用的本地资源，必须存在且被 `build.files` 覆盖），并新增 `tests/packaging.test.cjs` 回归测试。
 - **v1.10.21**：彻底修「点击重启并更新后软件关闭、却没更新没重启」——上一版只把外层 `-Command` 换成 `-EncodedCommand`，但提权启动内层脚本时仍把 `apply-update.ps1` 的磁盘路径拼进 `-ArgumentList` 内联字符串并手写双引号；Windows PowerShell 5.1 对 `-ArgumentList` 只按空格 join、不转义元素里已有的双引号，路径含中文（安装目录「哔哩下载器」）时被 ShellExecuteEx 传给子进程的 `lpParameters` 截断，提权窗口一闪而过、脚本没跑，外层却按 exit 0 退出。现改为两层 `-EncodedCommand`：脚本内容本身编码成 UTF-16LE Base64 传递，路径只作为脚本字面量存在、不再经过命令行参数解析，从根上消除引号问题。
 - **v1.10.20**：同步修「一键网络重置」的同一处提权引号缺陷——上一版只修了增量更新的提权，`bili:net-reset` 仍在用 `-Command` 内联带引号的 PowerShell（`Start-Process -FilePath "…\net-reset.bat" -Verb RunAs -Wait`），`net-reset.bat` 路径含中文 （安装目录「哔哩下载器」）时会被 Node 的引号转义破坏，UAC 一闪而过、脚本没跑，界面却可能报成功。现同样改为 `-EncodedCommand` 传递，取消授权 / 执行失败仍按旧逻辑如实反馈。
 - **v1.10.19**：修「点击重启并更新后程序直接关闭，却没更新、没重启」。根因在提权分支用 `-Command` 内联带引号脚本：Node 的 `spawn` 在 Windows 上会把内部双引号转义成 `\"`，而 PowerShell 对它的还原规则与 C 运行时不一致，路径含空格或中文时提权窗口一闪而过、脚本根本没跑起来，外层却按 `exit 0` 退出并关了应用。改为 `-EncodedCommand`（UTF-16LE Base64）彻底绕开引号；同时把「备份→覆盖 app.asar」包进同一个 try-catch，重启失败只记日志不再让脚本半途崩掉，并在旧进程退出后多等 500ms 让渲染/GPU 子进程释放文件句柄，避免「文件被占用」导致替换失败。新增 2 条单测并用 PowerShell 端到端跑通替换→重启→清理。

@@ -50,4 +50,30 @@ if (!/BiliDownloader\/"\s*\+\s*BuildConfig\.VERSION_NAME/.test(activity)) {
   throw new Error('MainActivity UA 后缀必须读取 BuildConfig.VERSION_NAME');
 }
 
+// 打包清单防护：index.html / styles.css 里引用的本地静态资源（收款码等）必须真实存在，
+// 且被 package.json build.files 覆盖——否则打进 app.asar 后安装版会破图（支持作者图片丢失）。
+const buildFiles = (JSON.parse(read('package.json').toString('utf8')).build || {}).files || [];
+const patternRes = buildFiles.map(pattern => {
+  if (pattern.endsWith('/**')) return new RegExp('^' + pattern.slice(0, -3).replace(/[.+^${}()|[\]\\]/g, '\\$&') + '/');
+  if (pattern.includes('*')) return new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*') + '$');
+  return new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&') + '$');
+});
+const localRefs = [];
+const html = read('index.html').toString('utf8');
+for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+  const ref = m[1];
+  if (/^(?:https?:|data:|mailto:|#|\/\/)/i.test(ref) || ref.endsWith('/')) continue;
+  localRefs.push(ref.replace(/^\.\//, ''));
+}
+const css = read('styles.css').toString('utf8');
+for (const m of css.matchAll(/url\(\s*['"]?([^)'"\s]+)['"]?\s*\)/g)) {
+  const ref = m[1];
+  if (/^(?:https?:|data:|#|\/\/)/i.test(ref)) continue;
+  localRefs.push(ref.replace(/^\.\//, ''));
+}
+for (const ref of localRefs) {
+  if (!fs.existsSync(path.join(root, ref))) throw new Error('页面引用的本地资源不存在：' + ref);
+  if (!patternRes.some(re => re.test(ref))) throw new Error('本地资源未包含进打包清单 build.files：' + ref);
+}
+
 console.log('Syntax, Android asset consistency and version consistency checks passed.');
