@@ -216,31 +216,46 @@ test('补丁元数据镜像：走 jsDelivr 留档，拒绝非法版本', () => {
   assert.throws(() => updater.patchMirrorUrls('../../etc'), /版本号/);
 });
 
-test('提权命令：脚本路径带空格也必须整体被引号包住', () => {
-  const cmd = updater.buildElevateCommand('C:\\Users\\John Doe\\AppData\\Roaming\\bili-downloader-client\\update\\apply-update.ps1');
-  // Start-Process 对数组参数是按空格拼接、不补引号的：-File 后必须是带引号的完整路径
-  assert.match(cmd, /-File "C:\\Users\\John Doe\\AppData\\Roaming\\bili-downloader-client\\update\\apply-update\.ps1"/);
+test('提权命令：脚本内容走 -EncodedCommand，不再把路径拼进 -ArgumentList', () => {
+  const script = updater.buildApplyScript({
+    pid: 4321,
+    stagedAsar: 'C:\\Users\\John Doe\\AppData\\Roaming\\哔哩下载器\\update\\1.10.20\\app.bin',
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe'
+  });
+  const cmd = updater.buildElevateCommand(script);
+  // 内层必须用 -EncodedCommand 传脚本内容，而不是 -File 加磁盘路径（那会在引号解析时被截断）
+  assert.match(cmd, /-EncodedCommand [A-Za-z0-9+/]+={0,2}/);
+  assert.ok(!/-File\b/.test(cmd), '不能再走 -File 磁盘路径');
   assert.match(cmd, /-Verb RunAs/);
   assert.match(cmd, /catch \{ exit 1223 \}/);
-  assert.ok(!/-ArgumentList\s+-NoProfile/.test(cmd), '不能把参数拆成未加引号的数组');
+  // 用完整路径 powershell.exe，避免提权上下文里 PATH 被篡改后找不到
+  assert.match(cmd, /\$env:SystemRoot\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe/);
 });
 
-test('提权命令：路径里的单引号被转义，非法路径直接拒绝', () => {
-  const cmd = updater.buildElevateCommand("C:\\Users\\O'Brien\\apply-update.ps1");
-  assert.match(cmd, /ArgumentList '.*O''Brien.*'/);
-  assert.throws(() => updater.buildElevateCommand(''), /不合法/);
-  assert.throws(() => updater.buildElevateCommand('C:\\x\\evil.bat'), /不合法/);
-  assert.throws(() => updater.buildElevateCommand('a.ps1\r\nrm -rf'), /不合法/);
+test('提权命令：空脚本内容直接拒绝', () => {
+  assert.throws(() => updater.buildElevateCommand(''), /为空/);
+  assert.throws(() => updater.buildElevateCommand(null), /为空/);
+  assert.throws(() => updater.buildElevateCommand(undefined), /为空/);
 });
 
-test('提权命令编码：-EncodedCommand 用 UTF-16LE Base64，中文路径可往返', () => {
-  const launch = updater.buildElevateCommand('C:\\Users\\qiao\\AppData\\Roaming\\哔哩下载器\\update\\apply-update.ps1');
+test('提权命令编码：-EncodedCommand 用 UTF-16LE Base64，脚本内容（含中文与引号）可无损还原', () => {
+  const script = updater.buildApplyScript({
+    pid: 4321,
+    stagedAsar: 'C:\\tmp\\app.bin',
+    targetAsar: 'C:\\Program Files\\哔哩下载器\\resources\\app.asar',
+    exePath: 'C:\\Program Files\\哔哩下载器\\哔哩下载器.exe'
+  });
+  const launch = updater.buildElevateCommand(script);
   const enc = updater.encodePsCommand(launch);
   assert.ok(/^[A-Za-z0-9+/]+={0,2}$/.test(enc), '必须是 Base64');
-  // PowerShell -EncodedCommand 要求 UTF-16LE 编码：解码回来必须和原文一致
   const back = Buffer.from(enc, 'base64').toString('utf16le');
-  assert.strictEqual(back, launch, '编码必须能无损还原（含中文与引号）');
-  assert.ok(enc.length > 0);
+  assert.strictEqual(back, launch, '外层编码必须能无损还原');
+  // 内层 -EncodedCommand 也必须能还原回脚本原文（含中文与单引号路径）
+  const inner = /-EncodedCommand ([A-Za-z0-9+/]+={0,2})/.exec(launch);
+  assert.ok(inner, 'launch 里必须含内层 -EncodedCommand');
+  const decoded = Buffer.from(inner[1], 'base64').toString('utf16le');
+  assert.strictEqual(decoded, script, '内层编码必须能无损还原脚本内容');
 });
 
 test('应用脚本：备份/覆盖/重启都包在 try-catch，失败不再静默退出', () => {

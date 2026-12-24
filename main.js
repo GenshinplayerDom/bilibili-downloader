@@ -1261,10 +1261,9 @@ function registerIpc() {
       }
       // Program Files 下要管理员权限：拉起 UAC，并等用户做完决定再退出。
       // 用户点「否」时 PowerShell 会以非 0 退出，这里把结果回给界面，保持当前版本不变。
-      const launch = updater.buildElevateCommand(scriptPath);
+      // 脚本内容本身经 -EncodedCommand 编码传递，路径只作为脚本里的字面量，不经过命令行解析。
+      const launch = updater.buildElevateCommand(script);
       const code = await new Promise(function (resolve) {
-        // -Command 内联带引号脚本在 Windows 上会被 Node 的 spawn 转义破坏（路径含空格/中文时
-        // 提权窗口一闪而过、脚本没跑，应用却按 exit 0 退出）。改用 -EncodedCommand 彻底绕开。
         const child = childProcess.spawn('powershell.exe', ['-NoProfile', '-EncodedCommand', updater.encodePsCommand(launch)], { windowsHide: true, stdio: 'ignore' });
         const timer = setTimeout(function () { try { child.kill(); } catch (e) {} resolve(-1); }, 60000);
         child.on('error', function () { clearTimeout(timer); resolve(-1); });
