@@ -1243,20 +1243,43 @@ function registerIpc() {
         if (actual.toLowerCase() !== String(info.sha256).toLowerCase()) throw new Error('补丁校验失败，请重新下载');
       }
       const exePath = process.execPath;
+      // 就绪握手标记：便携版（可写目录）用它确认更新脚本已真正启动，再退出主进程
+      const readyPath = path.join(updateWorkDir(), 'apply-ready.tmp');
       const script = updater.buildApplyScript({
         pid: process.pid,
         stagedAsar: staged,
         targetAsar: targets.targetAsar,
         exePath: exePath,
-        sha256: info.sha256 || ''
+        sha256: info.sha256 || '',
+        readyPath: readyPath
       });
       const scriptPath = path.join(updateWorkDir(), 'apply-update.ps1');
       fs.writeFileSync(scriptPath, '\ufeff' + script, 'utf8');
       const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath];
       const writable = updater.isWritableDir(targets.resources);
       if (writable) {
-        childProcess.spawn('powershell.exe', args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-        setTimeout(function () { app.quit(); }, 300);
+        // 修复「点了重启并安装，程序关了却没替换、没重启」：
+        // detached:true 会让 PowerShell 进程被创建却不执行 -File 脚本（实测稳定复现），
+        // 结果脚本从未运行、应用却已退出。改为非 detached + 就绪握手：脚本一启动就写
+        // ready 标记，主进程确认脚本已真正运行后才退出；spawn 失败或超时则返回失败，程序不退出。
+        try { fs.unlinkSync(readyPath); } catch (_) {}
+        const child = childProcess.spawn('powershell.exe', args, { stdio: 'ignore', windowsHide: true });
+        let spawnError = '';
+        child.on('error', function (e) { spawnError = (e && e.message) || '无法启动更新脚本'; });
+        child.unref();
+        const ready = await new Promise(function (resolve) {
+          const deadline = Date.now() + 8000;
+          (function poll() {
+            if (spawnError) return resolve(false);
+            if (fs.existsSync(readyPath)) return resolve(true);
+            if (Date.now() > deadline) return resolve(false);
+            setTimeout(poll, 100);
+          })();
+        });
+        if (!ready) {
+          return { ok: false, error: spawnError || '更新脚本未能启动（可能被安全软件拦截），请重试或改用完整安装包' };
+        }
+        app.quit();
         return { ok: true, elevated: false };
       }
       // Program Files 下要管理员权限：拉起 UAC，并等用户做完决定再退出。
